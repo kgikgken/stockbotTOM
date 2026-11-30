@@ -1,0 +1,1268 @@
+{
+  "delivered_on": "2026-11-30",
+  "asof": "2026-11-27",
+  "n_evaluated": 1339,
+  "n_done": 22,
+  "n_watch": 139,
+  "counts": {
+    "ascending_triangle": {
+      "done": 11,
+      "watch": 72
+    },
+    "double_bottom": {
+      "done": 4,
+      "watch": 1
+    },
+    "triple_bottom": {
+      "done": 4,
+      "watch": 21
+    },
+    "inverse_hs": {
+      "done": 3,
+      "watch": 25
+    },
+    "ascending_box": {
+      "done": 0,
+      "watch": 20
+    }
+  },
+  "delivered_written": true,
+  "watch": [
+    {
+      "ticker": "2371.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -4.440892098500626e-14,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "9110.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -0.0473709142586487,
+      "watch_streak": 3
+    },
+    {
+      "ticker": "4812.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -0.06951685783802564,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "2371.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -0.13336889837289867,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "9110.T",
+      "pattern": "double_bottom",
+      "breakout_pct": -0.18921475875117721,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "9110.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -0.18921475875117721,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "4812.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -0.2013329630658034,
+      "watch_streak": 25
+    },
+    {
+      "ticker": "4722.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -0.20525451559934016,
+      "watch_streak": 16
+    },
+    {
+      "ticker": "4413.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -0.23075878919506243,
+      "watch_streak": 9
+    },
+    {
+      "ticker": "6845.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -0.2543720190778975,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "6809.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -0.27548209366391463,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "9110.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -0.3529528733346554,
+      "watch_streak": 13
+    },
+    {
+      "ticker": "4413.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -0.4739336492891044,
+      "watch_streak": 9
+    },
+    {
+      "ticker": "4722.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -0.4830522351399691,
+      "watch_streak": 16
+    },
+    {
+      "ticker": "8725.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -0.5091139307288661,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "9983.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -0.7559897650616043,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "7483.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -0.847730443180561,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "8079.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.0683447973071858,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "3064.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.0912185780722838,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "1852.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -1.1135857461024523,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "1852.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -1.1135857461024523,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "5930.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -1.1504120879120894,
+      "watch_streak": 7
+    },
+    {
+      "ticker": "3861.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.1594495301833097,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "4521.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.2297734627830792,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "9936.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.2417265250320386,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "9418.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.286704058066579,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "2001.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.3114754098360826,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "9531.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.3813218865224686,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "8125.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -1.6157989228007152,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "9602.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.7469560614081003,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "7453.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.8104314167422753,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "4612.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.9034670292318645,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "4958.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.9204166327609462,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "7976.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.9276293540750777,
+      "watch_streak": 13
+    },
+    {
+      "ticker": "2281.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -1.9498607242339872,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "5192.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -2.0713463751438455,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "5192.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -2.0713463751438455,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "2695.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -2.1968979103286657,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "1377.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -2.2527745568990953,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "8174.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -2.341311134235169,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "2664.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -2.3570034529349915,
+      "watch_streak": 9
+    },
+    {
+      "ticker": "2288.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -2.373042240151879,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "1941.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -2.4390243902439046,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "8125.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -2.51942205764899,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "2206.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -2.537875132683587,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "3382.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -2.5468684904874084,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "9364.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -2.5958466453674167,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "8174.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -2.6141443167304934,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "7846.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -2.623413258110019,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "2327.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -2.6758391432925355,
+      "watch_streak": 7
+    },
+    {
+      "ticker": "7483.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -2.6856240126382325,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "7085.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -2.7333273185096263,
+      "watch_streak": 3
+    },
+    {
+      "ticker": "7972.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -2.8191072826938113,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "5901.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -2.951388888888884,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "9755.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -3.0292102416155764,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "7988.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -3.1309646803369673,
+      "watch_streak": 17
+    },
+    {
+      "ticker": "9364.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -3.148723458924163,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "5288.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -3.2301032301032317,
+      "watch_streak": 10
+    },
+    {
+      "ticker": "2805.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -3.2374398938816107,
+      "watch_streak": 3
+    },
+    {
+      "ticker": "1898.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -3.2907991940899883,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "1898.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -3.2907991940899883,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "2815.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -3.304830136353132,
+      "watch_streak": 13
+    },
+    {
+      "ticker": "4985.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -3.389196157524832,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "4928.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -3.5256410256409465,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "4928.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -3.525641025641024,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "8276.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -3.58493965051333,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "5288.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -3.6472148541114024,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "5288.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -3.6472148541114024,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "9830.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -3.6904761904761885,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "7965.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -3.856209150326717,
+      "watch_streak": 3
+    },
+    {
+      "ticker": "3139.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -3.8715856865594755,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "8566.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -3.963414634146345,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "2201.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -4.110120201628487,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "4732.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -4.233080742095641,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "4985.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -4.284772577455509,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "2121.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -4.302567661346302,
+      "watch_streak": 7
+    },
+    {
+      "ticker": "2154.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -4.397705544933084,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "2154.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -4.397705544933084,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "2292.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -4.411180288779937,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "3139.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -4.468485418626534,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "3395.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -4.470115519839268,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "5288.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -4.470742932281324,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "9023.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -4.503240186568702,
+      "watch_streak": 8
+    },
+    {
+      "ticker": "8214.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -4.521201909575967,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "9513.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -4.579237592903384,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "6417.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -4.604848650869686,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "9267.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -4.694985627595061,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "4914.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -4.790226616016813,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "1925.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -4.891945998665326,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "8309.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -5.114517435580934,
+      "watch_streak": 7
+    },
+    {
+      "ticker": "7172.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -5.333339440268958,
+      "watch_streak": 7
+    },
+    {
+      "ticker": "1835.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -5.48138969419254,
+      "watch_streak": 9
+    },
+    {
+      "ticker": "8074.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -5.511811023622048,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "8570.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -5.511985794613605,
+      "watch_streak": 14
+    },
+    {
+      "ticker": "9960.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -5.537459283387625,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "9166.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -5.543296590100033,
+      "watch_streak": 3
+    },
+    {
+      "ticker": "9434.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -5.611187776319082,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "6183.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -5.668419804711866,
+      "watch_streak": 14
+    },
+    {
+      "ticker": "2805.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -5.757196495619521,
+      "watch_streak": 3
+    },
+    {
+      "ticker": "9279.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -5.774906973255822,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "7981.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -5.799373040752354,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "5970.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -5.821605435396715,
+      "watch_streak": 7
+    },
+    {
+      "ticker": "6460.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -5.850456621004563,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "2168.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -5.886157826649418,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "1719.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -6.0190073917634646,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "2168.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -6.218196621209038,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "7595.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -6.557984438680997,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "3245.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -6.559999999999999,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "7337.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -6.601683650863999,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "9001.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -6.676460985961475,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "8804.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -6.739373601789711,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "7595.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -6.868537666174301,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "6951.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -6.95926520806065,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "9433.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -7.054703135423612,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "8233.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -7.139821504462384,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "7595.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -7.19752722990874,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "9147.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -7.404393816110655,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "9997.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -7.635694572217111,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "9025.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -7.6393442622950225,
+      "watch_streak": 13
+    },
+    {
+      "ticker": "5334.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -8.03173029251364,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "4765.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -8.242612752721612,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "5110.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -8.370228166219619,
+      "watch_streak": 4
+    },
+    {
+      "ticker": "4377.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -8.934330108472576,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "7261.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -8.995376208490956,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "8771.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -9.140075716603569,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "4377.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -9.306569343065696,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "9697.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -9.394002935625922,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "2590.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -9.466780567113986,
+      "watch_streak": 7
+    },
+    {
+      "ticker": "9697.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -9.571254390274985,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "166A.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -10.265214736173178,
+      "watch_streak": 10
+    },
+    {
+      "ticker": "3349.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -10.36619256537521,
+      "watch_streak": 6
+    },
+    {
+      "ticker": "9308.T",
+      "pattern": "inverse_hs",
+      "breakout_pct": -11.292295148797393,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "9308.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -11.292295148797393,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "4554.T",
+      "pattern": "ascending_box",
+      "breakout_pct": -11.569102874956705,
+      "watch_streak": 10
+    },
+    {
+      "ticker": "4107.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -11.79775280898876,
+      "watch_streak": 2
+    },
+    {
+      "ticker": "4324.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -12.043795620437958,
+      "watch_streak": 1
+    },
+    {
+      "ticker": "3465.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -12.375238614671291,
+      "watch_streak": 7
+    },
+    {
+      "ticker": "9627.T",
+      "pattern": "ascending_triangle",
+      "breakout_pct": -12.436276399777245,
+      "watch_streak": 11
+    },
+    {
+      "ticker": "9722.T",
+      "pattern": "triple_bottom",
+      "breakout_pct": -14.62732919254658,
+      "watch_streak": 2
+    }
+  ],
+  "watch_cards": [
+    {
+      "ticker": "2371.T",
+      "name": "カカクコム",
+      "sector33": "サービス業",
+      "pattern": "ascending_triangle",
+      "neckline": 3744.000000000002,
+      "close_t": 3744.0,
+      "atr_t": 21.77570429327562,
+      "breakout_pct": -4.440892098500626e-14,
+      "pattern_low": 3712.0,
+      "height": 32.00000000000182,
+      "target": 3776.0000000000036,
+      "breakout_h": -5.6843418860804784e-14,
+      "up_pct": 0.8547008547009627,
+      "down_pct": -0.8547008547008517,
+      "rr": 1.00000000000013,
+      "breakeven_win_rate": 0.4999999999999676,
+      "span": 19,
+      "l1_date": "2026-10-29",
+      "l1": 3718.0,
+      "l2_date": "2026-11-06",
+      "l2": 3712.0,
+      "l3_date": "2026-11-20",
+      "l3": 3730.0,
+      "h1_date": "2026-11-05",
+      "h1": 3750.0,
+      "h2_date": "2026-11-12",
+      "h2": 3748.0,
+      "h3_date": null,
+      "h3": null,
+      "upper_slope": -0.00010669511869829641,
+      "lower_slope": 0.0002534562211981837,
+      "pole_pct": null,
+      "upper_scatter": null,
+      "adv_jpy": 1384305205.0,
+      "earnings_days": null,
+      "earnings_unknown": true,
+      "watch_streak": 1,
+      "to_neck_pct": 4.440892098500626e-14
+    },
+    {
+      "ticker": "9110.T",
+      "name": "ＮＳユナイテッド海運",
+      "sector33": "海運業",
+      "pattern": "ascending_box",
+      "neckline": 10555.0,
+      "close_t": 10550.0,
+      "atr_t": 23.42133450269329,
+      "breakout_pct": -0.0473709142586487,
+      "pattern_low": 10500.0,
+      "height": 55.0,
+      "target": 10610.0,
+      "breakout_h": -0.09090909090909091,
+      "up_pct": 0.5687203791469253,
+      "down_pct": -0.4739336492891044,
+      "rr": 1.2,
+      "breakeven_win_rate": 0.45454545454545453,
+      "span": 40,
+      "l1_date": "2026-09-29",
+      "l1": 10500.0,
+      "l2_date": "2026-10-14",
+      "l2": 10510.0,
+      "l3_date": "2026-11-17",
+      "l3": 10530.0,
+      "h1_date": "2026-10-14",
+      "h1": 10540.0,
+      "h2_date": "2026-11-11",
+      "h2": 10570.0,
+      "h3_date": null,
+      "h3": null,
+      "upper_slope": 0.00014959236081676138,
+      "lower_slope": 8.581596774943609e-05,
+      "pole_pct": null,
+      "upper_scatter": null,
+      "adv_jpy": 1648432050.0,
+      "earnings_days": null,
+      "earnings_unknown": true,
+      "watch_streak": 3,
+      "to_neck_pct": 0.04739336492891599
+    },
+    {
+      "ticker": "4812.T",
+      "name": "電通総研",
+      "sector33": "情報・通信業",
+      "pattern": "ascending_box",
+      "neckline": 2877.0,
+      "close_t": 2875.0,
+      "atr_t": 4.8036289371206635,
+      "breakout_pct": -0.06951685783802564,
+      "pattern_low": 2866.0,
+      "height": 11.0,
+      "target": 2888.0,
+      "breakout_h": -0.18181818181818182,
+      "up_pct": 0.4521739130434854,
+      "down_pct": -0.313043478260866,
+      "rr": 1.444444444444484,
+      "breakeven_win_rate": 0.4090909090909025,
+      "span": 25,
+      "l1_date": "2026-10-21",
+      "l1": 2866.0,
+      "l2_date": "2026-10-29",
+      "l2": 2867.0,
+      "l3_date": "2026-11-06",
+      "l3": 2871.0,
+      "h1_date": "2026-10-22",
+      "h1": 2876.0,
+      "h2_date": "2026-11-06",
+      "h2": 2878.0,
+      "h3_date": null,
+      "h3": null,
+      "upper_slope": 6.951685783802237e-05,
+      "lower_slope": 0.0001551795484850159,
+      "pole_pct": null,
+      "upper_scatter": null,
+      "adv_jpy": 3595939750.0,
+      "earnings_days": null,
+      "earnings_unknown": true,
+      "watch_streak": 2,
+      "to_neck_pct": 0.06956521739129862
+    },
+    {
+      "ticker": "2371.T",
+      "name": "カカクコム",
+      "sector33": "サービス業",
+      "pattern": "ascending_box",
+      "neckline": 3749.0,
+      "close_t": 3744.0,
+      "atr_t": 21.77570429327562,
+      "breakout_pct": -0.13336889837289867,
+      "pattern_low": 3712.0,
+      "height": 37.0,
+      "target": 3786.0,
+      "breakout_h": -0.13513513513513514,
+      "up_pct": 1.1217948717948678,
+      "down_pct": -0.8547008547008517,
+      "rr": 1.3125,
+      "breakeven_win_rate": 0.43243243243243246,
+      "span": 19,
+      "l1_date": "2026-10-29",
+      "l1": 3718.0,
+      "l2_date": "2026-11-06",
+      "l2": 3712.0,
+      "l3_date": "2026-11-20",
+      "l3": 3730.0,
+      "h1_date": "2026-11-05",
+      "h1": 3750.0,
+      "h2_date": "2026-11-12",
+      "h2": 3748.0,
+      "h3_date": null,
+      "h3": null,
+      "upper_slope": -0.00010669511869829641,
+      "lower_slope": 0.0002534562211981837,
+      "pole_pct": null,
+      "upper_scatter": null,
+      "adv_jpy": 1384305205.0,
+      "earnings_days": null,
+      "earnings_unknown": true,
+      "watch_streak": 2,
+      "to_neck_pct": 0.13354700854701917
+    },
+    {
+      "ticker": "9110.T",
+      "name": "ＮＳユナイテッド海運",
+      "sector33": "海運業",
+      "pattern": "double_bottom",
+      "neckline": 10570.0,
+      "close_t": 10550.0,
+      "atr_t": 23.42133450269329,
+      "breakout_pct": -0.18921475875117721,
+      "pattern_low": 10510.0,
+      "height": 60.0,
+      "target": 10630.0,
+      "breakout_h": -0.3333333333333333,
+      "up_pct": 0.7582938388625671,
+      "down_pct": -0.37914691943128354,
+      "rr": 2.0,
+      "breakeven_win_rate": 0.3333333333333333,
+      "span": 30,
+      "l1_date": "2026-10-14",
+      "l1": 10510.0,
+      "l2_date": "2026-11-17",
+      "l2": 10530.0,
+      "l3_date": null,
+      "l3": null,
+      "h1_date": "2026-11-11",
+      "h1": 10570.0,
+      "h2_date": null,
+      "h2": null,
+      "h3_date": null,
+      "h3": null,
+      "upper_slope": null,
+      "lower_slope": null,
+      "pole_pct": null,
+      "upper_scatter": null,
+      "adv_jpy": 1648432050.0,
+      "earnings_days": null,
+      "earnings_unknown": true,
+      "watch_streak": 6,
+      "to_neck_pct": 0.18957345971564177
+    },
+    {
+      "ticker": "9110.T",
+      "name": "ＮＳユナイテッド海運",
+      "sector33": "海運業",
+      "pattern": "triple_bottom",
+      "neckline": 10570.0,
+      "close_t": 10550.0,
+      "atr_t": 23.42133450269329,
+      "breakout_pct": -0.18921475875117721,
+      "pattern_low": 10500.0,
+      "height": 70.0,
+      "target": 10640.0,
+      "breakout_h": -0.2857142857142857,
+      "up_pct": 0.8530805687203769,
+      "down_pct": -0.4739336492891044,
+      "rr": 1.7999999999999765,
+      "breakeven_win_rate": 0.3571428571428601,
+      "span": 40,
+      "l1_date": "2026-09-29",
+      "l1": 10500.0,
+      "l2_date": "2026-10-14",
+      "l2": 10510.0,
+      "l3_date": "2026-11-17",
+      "l3": 10530.0,
+      "h1_date": "2026-10-14",
+      "h1": 10540.0,
+      "h2_date": "2026-11-11",
+      "h2": 10570.0,
+      "h3_date": null,
+      "h3": null,
+      "upper_slope": null,
+      "lower_slope": null,
+      "pole_pct": null,
+      "upper_scatter": null,
+      "adv_jpy": 1648432050.0,
+      "earnings_days": null,
+      "earnings_unknown": true,
+      "watch_streak": 6,
+      "to_neck_pct": 0.18957345971564177
+    },
+    {
+      "ticker": "4812.T",
+      "name": "電通総研",
+      "sector33": "情報・通信業",
+      "pattern": "ascending_triangle",
+      "neckline": 2880.7999999999997,
+      "close_t": 2875.0,
+      "atr_t": 4.8036289371206635,
+      "breakout_pct": -0.2013329630658034,
+      "pattern_low": 2866.0,
+      "height": 14.799999999999727,
+      "target": 2895.5999999999995,
+      "breakout_h": -0.3918918918918807,
+      "up_pct": 0.7165217391304157,
+      "down_pct": -0.313043478260866,
+      "rr": 2.288888888888854,
+      "breakeven_win_rate": 0.3040540540540573,
+      "span": 25,
+      "l1_date": "2026-10-21",
+      "l1": 2866.0,
+      "l2_date": "2026-10-29",
+      "l2": 2867.0,
+      "l3_date": "2026-11-06",
+      "l3": 2871.0,
+      "h1_date": "2026-10-22",
+      "h1": 2876.0,
+      "h2_date": "2026-11-06",
+      "h2": 2878.0,
+      "h3_date": null,
+      "h3": null,
+      "upper_slope": 6.951685783802237e-05,
+      "lower_slope": 0.0001551795484850159,
+      "pole_pct": null,
+      "upper_scatter": null,
+      "adv_jpy": 3595939750.0,
+      "earnings_days": null,
+      "earnings_unknown": true,
+      "watch_streak": 25,
+      "to_neck_pct": 0.20173913043477487
+    },
+    {
+      "ticker": "4722.T",
+      "name": "フューチャー",
+      "sector33": "情報・通信業",
+      "pattern": "ascending_box",
+      "neckline": 2436.0,
+      "close_t": 2431.0,
+      "atr_t": 4.160254950685511,
+      "breakout_pct": -0.20525451559934016,
+      "pattern_low": 2425.0,
+      "height": 11.0,
+      "target": 2447.0,
+      "breakout_h": -0.45454545454545453,
+      "up_pct": 0.6581653640477247,
+      "down_pct": -0.246812011517894,
+      "rr": 2.6666666666666967,
+      "breakeven_win_rate": 0.2727272727272705,
+      "span": 38,
+      "l1_date": "2026-10-01",
+      "l1": 2425.0,
+      "l2_date": "2026-11-02",
+      "l2": 2426.0,
+      "l3_date": "2026-11-12",
+      "l3": 2429.0,
+      "h1_date": "2026-10-26",
+      "h1": 2434.0,
+      "h2_date": "2026-11-10",
+      "h2": 2438.0,
+      "h3_date": null,
+      "h3": null,
+      "upper_slope": 0.00016420361247947298,
+      "lower_slope": 4.9812824538089746e-05,
+      "pole_pct": null,
+      "upper_scatter": null,
+      "adv_jpy": 361745490.0,
+      "earnings_days": null,
+      "earnings_unknown": true,
+      "watch_streak": 16,
+      "to_neck_pct": 0.20567667626492092
+    },
+    {
+      "ticker": "4413.T",
+      "name": "ボードルア",
+      "sector33": "情報・通信業",
+      "pattern": "ascending_triangle",
+      "neckline": 2946.8,
+      "close_t": 2940.0,
+      "atr_t": 9.025529346984419,
+      "breakout_pct": -0.23075878919506243,
+      "pattern_low": 2934.0,
+      "height": 12.800000000000182,
+      "target": 2959.6000000000004,
+      "breakout_h": -0.5312500000000067,
+      "up_pct": 0.6666666666666821,
+      "down_pct": -0.20408163265306367,
+      "rr": 3.266666666666703,
+      "breakeven_win_rate": 0.234374999999998,
+      "span": 26,
+      "l1_date": "2026-10-20",
+      "l1": 2935.0,
+      "l2_date": "2026-10-29",
+      "l2": 2934.0,
+      "l3_date": "2026-11-12",
+      "l3": 2936.0,
+      "h1_date": "2026-10-23",
+      "h1": 2956.0,
+      "h2_date": "2026-11-09",
+      "h2": 2952.0,
+      "h3_date": null,
+      "h3": null,
+      "upper_slope": -0.0001354096140825903,
+      "lower_slope": 2.3832431525910625e-05,
+      "pole_pct": null,
+      "upper_scatter": null,
+      "adv_jpy": 401292545.0,
+      "earnings_days": null,
+      "earnings_unknown": true,
+      "watch_streak": 9,
+      "to_neck_pct": 0.2312925170067981
+    },
+    {
+      "ticker": "6845.T",
+      "name": "アズビル",
+      "sector33": "電気機器",
+      "pattern": "inverse_hs",
+      "neckline": 1572.5,
+      "close_t": 1568.5,
+      "atr_t": 39.6829309577098,
+      "breakout_pct": -0.2543720190778975,
+      "pattern_low": 1341.0,
+      "height": 231.5,
+      "target": 1804.0,
+      "breakout_h": -0.017278617710583154,
+      "up_pct": 15.01434491552438,
+      "down_pct": -14.50430347465732,
+      "rr": 1.0351648351648344,
+      "breakeven_win_rate": 0.49136069114470865,
+      "span": 29,
+      "l1_date": "2026-10-15",
+      "l1": 1457.0,
+      "l2_date": "2026-11-06",
+      "l2": 1341.0,
+      "l3_date": "2026-11-20",
+      "l3": 1464.5,
+      "h1_date": "2026-10-22",
+      "h1": 1537.0,
+      "h2_date": "2026-11-12",
+      "h2": 1572.5,
+      "h3_date": null,
+      "h3": null,
+      "upper_slope": null,
+      "lower_slope": null,
+      "pole_pct": null,
+      "upper_scatter": null,
+      "adv_jpy": 2701262027.5,
+      "earnings_days": null,
+      "earnings_unknown": true,
+      "watch_streak": 2,
+      "to_neck_pct": 0.25502072043352975
+    }
+  ]
+}
