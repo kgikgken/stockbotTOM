@@ -2,14 +2,14 @@
  "equities": 3781,
  "with_data": 3652,
  "passes": 1268,
- "fail_adv": 2351,
- "fail_price": 239,
+ "fail_adv": 2350,
+ "fail_price": 235,
  "fail_history": 0,
  "fail_split": 10,
- "fail_fresh": 32,
+ "fail_fresh": 34,
  "by_market": {
-  "Prime": 1102,
+  "Prime": 1101,
   "Standard": 91,
-  "Growth": 75
+  "Growth": 76
  }
 }
