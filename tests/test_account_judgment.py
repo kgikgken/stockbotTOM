@@ -190,6 +190,33 @@ class JudgeTest(unittest.TestCase):
                 self.assertFalse(set(inp.pools[i][q].tolist()) & set(d))
 
 
+class JumpTest(unittest.TestCase):
+    def test_jumps_and_exposure(self):
+        n, k = 60, 3
+        c = np.full((n, k), 100.0)
+        o = c.copy()
+        o[30, 0] = 1300.0          # broken open, ticker 0 was a candidate on day 10
+        c[45, 1] = 40.0            # broken close, ticker 1 was in the universe on day 44 only
+        o[50, 2] = 250.0           # ticker 2 never listed anywhere
+        m = acc.Market([f"d{i}" for i in range(n)], ["A.T", "B.T", "C.T"], o, o, o, c)
+        lists = {10: {0: [acc.Cand(1.1, 0.9, 0.95, "x")]}}
+        ubd = {i: np.array([0], dtype=int) for i in range(n)}
+        ubd[44] = np.array([0, 1], dtype=int)
+        inp = aj.Inputs(m, lists, {}, {}, ubd, 0, n - 1, [])
+        bi, bj, go, gc = aj.jumps(m)
+        self.assertEqual(sorted(zip(bi.tolist(), bj.tolist())),
+                         [(30, 0), (45, 1), (46, 1), (50, 2)])
+        held_c, held_u = aj.exposure(inp)
+        self.assertTrue(held_c[30, 0])            # candidate 20 days before
+        self.assertFalse(held_c[51, 0])           # 41 days after the last candidacy
+        self.assertTrue(held_u[45, 1])            # in the universe the day before
+        self.assertFalse(held_u[44, 1])           # the window ends the day before the bar
+        self.assertFalse(held_u[50, 2] or held_c[50, 2])
+        rep = aj.jump_report(inp)
+        self.assertIn("4本 / 3銘柄", rep[0])
+        self.assertEqual(sum(1 for x in rep if x.startswith("  - ") and ".T " in x), 3)
+
+
 class ExcludeTest(unittest.TestCase):
     def test_excluded_tickers_leave_both_accounts(self):
         with tempfile.TemporaryDirectory() as tmp:
