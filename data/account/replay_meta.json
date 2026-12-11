@@ -1,0 +1,20 @@
+{
+  "period": [
+    "2017-03-15",
+    "2026-01-30"
+  ],
+  "k": 3,
+  "min_adv_jpy": 200000000.0,
+  "min_price": 200.0,
+  "min_history_bars": 250,
+  "dryrun": false,
+  "store_last_bar": "2026-12-10",
+  "dropped_holiday_bars": 65483,
+  "dropped_days": [],
+  "created_at": "2026-12-11 20:53 JST",
+  "n_days": 2168,
+  "first_day": "2017-03-15",
+  "last_day": "2026-01-30",
+  "n_rows": 79620,
+  "detector": "f0421e74198df27a"
+}
