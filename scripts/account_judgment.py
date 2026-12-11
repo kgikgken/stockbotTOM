@@ -234,15 +234,7 @@ def check_report(inp: Inputs, rows: pd.DataFrame, univ: pd.DataFrame, days: pd.D
         bad = np.isfinite(ratio) & (np.abs(ratio - 1) > 0.005)
         out.append(f"- 成立の行の終値と store の終値が 0.5% 以上ずれる行: {int(bad.sum())}行"
                    "（再生のあとで store が分割で書き換わった銘柄。比で持つので売買には影響しない）")
-    prevc = np.vstack([np.full((1, m.c.shape[1]), np.nan), m.c[:-1]])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        gap = m.o / prevc
-    big = np.isfinite(gap) & ((gap < 1 - acc.SPLIT_GAP) | (gap > 1 / (1 - acc.SPLIT_GAP)))
-    bi, bj = np.nonzero(big)
-    out.append(f"- 寄り値が前日終値から ±35% を超えて飛んだ足（未調整の分割・データの壊れの疑い）: "
-               f"{len(bi)}本 / {len(set(bj.tolist()))}銘柄")
-    for i, j in list(zip(bi, bj))[:30]:
-        out.append(f"  - {m.tickers[j]} {m.dates[i]} 寄り/前日終値 {gap[i, j]:.3f}")
+    out += jump_report(inp)
     if etf is None:
         out.append(f"- {ETF}: 取得できなかった")
     else:
@@ -250,6 +242,59 @@ def check_report(inp: Inputs, rows: pd.DataFrame, univ: pd.DataFrame, days: pd.D
         out.append(f"- {ETF}: {etf.index.min():%Y-%m-%d}〜{etf.index.max():%Y-%m-%d} / "
                    f"再生の日のうち終値がある割合 {e.notna().mean():.1%}")
     out.append("")
+    return out
+
+
+HOLD_LOOKBACK = 40  # §8 の最長の期限。これより前に候補・ユニバースにいなければ、その足では持っていない
+
+
+def jumps(m: acc.Market) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """寄り値か終値が前日終値から ±35% を超えて動いた足（東証の値幅制限では、ユニバースの
+    株価帯 200 円以上でここまで動くことはまず無い。未調整の分割・データの壊れの疑い）。
+    戻り値: (日, 列, 寄り/前日終値, 終値/前日終値)"""
+    prevc = np.vstack([np.full((1, m.c.shape[1]), np.nan), m.c[:-1]])
+    lo, hi = 1 - acc.SPLIT_GAP, 1 / (1 - acc.SPLIT_GAP)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        go, gc = m.o / prevc, m.c / prevc
+    bad = (np.isfinite(go) & ((go < lo) | (go > hi))) | (np.isfinite(gc) & ((gc < lo) | (gc > hi)))
+    bi, bj = np.nonzero(bad)
+    return bi, bj, go[bi, bj], gc[bi, bj]
+
+
+def exposure(inp: Inputs, lookback: int = HOLD_LOOKBACK) -> tuple[np.ndarray, np.ndarray]:
+    """各日・各列について、直前 lookback 営業日のうちに (候補だった, ユニバースにいた) か。"""
+    shape = inp.market.c.shape
+    in_c, in_u = np.zeros(shape, dtype=np.int32), np.zeros(shape, dtype=np.int32)
+    for i, d in inp.lists.items():
+        in_c[i, list(d)] = 1
+    for i, u in inp.universe_by_day.items():
+        in_u[i, u] = 1
+    out = []
+    for a in (in_c, in_u):
+        cum = np.vstack([np.zeros((1, shape[1]), dtype=np.int64), np.cumsum(a, axis=0)])
+        idx = np.arange(shape[0])
+        win = cum[idx] - cum[np.maximum(idx - lookback, 0)]   # days i-lookback .. i-1
+        out.append(win > 0)
+    return out[0], out[1]
+
+
+def jump_report(inp: Inputs) -> List[str]:
+    """§9 の点検: ±35% を超える足と、その足で口座が持っていた可能性。"""
+    m = inp.market
+    bi, bj, go, gc = jumps(m)
+    held_c, held_u = exposure(inp)
+    hc, hu = held_c[bi, bj], held_u[bi, bj]
+    out = [f"- 寄り値か終値が前日終値から ±35% を超えて動いた足（未調整の分割・データの壊れの疑い）: "
+           f"{len(bi)}本 / {len(set(bj.tolist()))}銘柄",
+           f"  - 直前 {HOLD_LOOKBACK} 営業日に候補だった銘柄の足 {int(hc.sum())}本 / "
+           f"ユニバースにいた（置き換えで持ちうる）銘柄の足 {int(hu.sum())}本 / "
+           f"どちらでもない（持っていない）足 {int((~hc & ~hu).sum())}本"]
+    for k in np.flatnonzero(hc | hu):
+        i, j = bi[k], bj[k]
+        prev = m.c[i - 1, j] if i > 0 else float("nan")
+        out.append(f"  - {m.tickers[j]} {m.dates[i]} 寄り/前日終値 {go[k]:.3f} 終値/前日終値 {gc[k]:.3f} "
+                   f"前日終値 {prev:,.1f} {'候補' if hc[k] else ''}{'・' if hc[k] and hu[k] else ''}"
+                   f"{'ユニバース' if hu[k] else ''}")
     return out
 
 
