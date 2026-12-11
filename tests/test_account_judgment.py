@@ -178,6 +178,10 @@ class JudgeTest(unittest.TestCase):
             rows, univ, days, _meta = ar.load_collected(w.account)
             inp = aj.build_inputs(rows, univ, days, aj.load_store_prices(w.store))
         self.assertEqual(inp.market.c.shape[0], len(days))
+        # every day's universe is a view of one array (a copy per day ran out of memory
+        # on the first full run: about 40 GB)
+        bases = {id(v.base) for v in inp.universe_by_day.values() if len(v)}
+        self.assertEqual(len(bases), 1)
         for i, d in inp.lists.items():
             u = set(inp.universe_by_day[i].tolist())
             for j in d:
