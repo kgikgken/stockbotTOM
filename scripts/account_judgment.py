@@ -182,7 +182,8 @@ def etf_on(days: pd.DatetimeIndex, etf: pd.Series) -> np.ndarray:
 
 # ------------------------------------------------------------------ dry run
 def check_report(inp: Inputs, rows: pd.DataFrame, univ: pd.DataFrame, days: pd.DataFrame,
-                 meta: dict, etf: Optional[pd.Series], holidays: pd.DatetimeIndex) -> List[str]:
+                 meta: dict, etf: Optional[pd.Series], holidays: pd.DatetimeIndex,
+                 jumps_table: Optional[pd.DataFrame] = None) -> List[str]:
     """件数とデータの点検（§9 で見てよいもの）。**損益・リターンは出さない。**"""
     m = inp.market
     dates = pd.DatetimeIndex(days["date"])
@@ -234,7 +235,7 @@ def check_report(inp: Inputs, rows: pd.DataFrame, univ: pd.DataFrame, days: pd.D
         bad = np.isfinite(ratio) & (np.abs(ratio - 1) > 0.005)
         out.append(f"- 成立の行の終値と store の終値が 0.5% 以上ずれる行: {int(bad.sum())}行"
                    "（再生のあとで store が分割で書き換わった銘柄。比で持つので売買には影響しない）")
-    out += jump_report(inp)
+    out += jump_report(inp, jumps_table)
     if etf is None:
         out.append(f"- {ETF}: 取得できなかった")
     else:
@@ -278,23 +279,36 @@ def exposure(inp: Inputs, lookback: int = HOLD_LOOKBACK) -> tuple[np.ndarray, np
     return out[0], out[1]
 
 
-def jump_report(inp: Inputs) -> List[str]:
-    """§9 の点検: ±35% を超える足と、その足で口座が持っていた可能性。"""
+JUMP_COLS = ["ticker", "date", "open_ratio", "close_ratio", "prev_close", "candidate_40d",
+             "universe_40d"]
+
+
+def jump_table(inp: Inputs) -> pd.DataFrame:
+    """§9 の点検: ±35% を超える足と、その足で口座が持っていた可能性（`jumps.csv` に残す）。"""
     m = inp.market
     bi, bj, go, gc = jumps(m)
     held_c, held_u = exposure(inp)
-    hc, hu = held_c[bi, bj], held_u[bi, bj]
+    prev = np.where(bi > 0, m.c[np.maximum(bi - 1, 0), bj], np.nan)
+    return pd.DataFrame({"ticker": [m.tickers[j] for j in bj], "date": [m.dates[i] for i in bi],
+                         "open_ratio": go, "close_ratio": gc, "prev_close": prev,
+                         "candidate_40d": held_c[bi, bj], "universe_40d": held_u[bi, bj]},
+                        columns=JUMP_COLS)
+
+
+def jump_report(inp: Inputs, table: Optional[pd.DataFrame] = None) -> List[str]:
+    """§9 の点検の表示。持っていた可能性のある足はすべて出し、ほかは件数だけ。"""
+    j = jump_table(inp) if table is None else table
+    hc, hu = j["candidate_40d"].to_numpy(bool), j["universe_40d"].to_numpy(bool)
     out = [f"- 寄り値か終値が前日終値から ±35% を超えて動いた足（未調整の分割・データの壊れの疑い）: "
-           f"{len(bi)}本 / {len(set(bj.tolist()))}銘柄",
+           f"{len(j)}本 / {j['ticker'].nunique()}銘柄（一覧は data/account/jumps.csv）",
            f"  - 直前 {HOLD_LOOKBACK} 営業日に候補だった銘柄の足 {int(hc.sum())}本 / "
            f"ユニバースにいた（置き換えで持ちうる）銘柄の足 {int(hu.sum())}本 / "
            f"どちらでもない（持っていない）足 {int((~hc & ~hu).sum())}本"]
-    for k in np.flatnonzero(hc | hu):
-        i, j = bi[k], bj[k]
-        prev = m.c[i - 1, j] if i > 0 else float("nan")
-        out.append(f"  - {m.tickers[j]} {m.dates[i]} 寄り/前日終値 {go[k]:.3f} 終値/前日終値 {gc[k]:.3f} "
-                   f"前日終値 {prev:,.1f} {'候補' if hc[k] else ''}{'・' if hc[k] and hu[k] else ''}"
-                   f"{'ユニバース' if hu[k] else ''}")
+    for x in j[hc | hu].itertuples(index=False):
+        out.append(f"  - {x.ticker} {x.date} 寄り/前日終値 {x.open_ratio:.3f} 終値/前日終値 "
+                   f"{x.close_ratio:.3f} 前日終値 {x.prev_close:,.1f} "
+                   f"{'候補' if x.candidate_40d else ''}{'・' if x.candidate_40d and x.universe_40d else ''}"
+                   f"{'ユニバース' if x.universe_40d else ''}")
     return out
 
 
@@ -340,6 +354,50 @@ def trade_stats(res: dict) -> dict:
     return out
 
 
+PNL_EDGES = [-np.inf, -0.20, -0.10, -0.05, -0.02, 0.0, 0.02, 0.05, 0.10, 0.20, np.inf]
+EXIT_NAMES = {"target": "目標に到達", "stop": "損切り", "time": "期限で手じまい",
+              "be": "同値撤退", "loss3": "3 日含み損", "ma5": "5 日線割れ", "trail": "目標割れ",
+              "open_end": "期末で評価"}
+
+
+def trade_detail(log: Optional[list], n_runs: int) -> dict:
+    """図に使う売買の内訳（§8 の併記。判定には使わない）。件数は 1 回あたり。
+
+    exits[出口] = {件数, 割合, 平均損益, 中央値, プラスの割合, 損益の分布（PNL_EDGES の区間ごとの件数）}"""
+    t = acc.trade_table(log or [])
+    out: dict = {"n_runs": n_runs, "trades_per_run": len(t) / n_runs if n_runs else float("nan"),
+                 "pnl_edges": [float(x) for x in PNL_EDGES], "exits": {}}
+    if len(t) == 0:
+        return out
+    pnl = t["pnl"].to_numpy(dtype=float)
+    out.update(win_rate=float((pnl > 0).mean()), pnl_mean=float(pnl.mean()),
+               pnl_median=float(np.median(pnl)),
+               mean_win=float(pnl[pnl > 0].mean()) if (pnl > 0).any() else float("nan"),
+               mean_loss=float(pnl[pnl <= 0].mean()) if (pnl <= 0).any() else float("nan"),
+               hist=(np.histogram(pnl, bins=PNL_EDGES)[0] / n_runs).tolist(),
+               days_hist={int(k): float(v / n_runs) for k, v in t["days"].value_counts().sort_index().items()})
+    for name, g in t.groupby("exit", sort=False):
+        x = g["pnl"].to_numpy(dtype=float)
+        out["exits"][str(name)] = {
+            "label": EXIT_NAMES.get(str(name), str(name)), "per_run": len(g) / n_runs,
+            "share": len(g) / len(t), "pnl_mean": float(x.mean()), "pnl_median": float(np.median(x)),
+            "win_rate": float((x > 0).mean()), "days_mean": float(g["days"].mean()),
+            "hist": (np.histogram(x, bins=PNL_EDGES)[0] / n_runs).tolist()}
+    return out
+
+
+def nav_curves(res: dict, dates: List[str], etf_nav: np.ndarray, step: int = 5) -> dict:
+    """口座の評価額の推移（5 営業日ごと。各日の 10%・50%・90% 点）と 1306.T。"""
+    idx = list(range(0, len(dates), step))
+    if idx[-1] != len(dates) - 1:
+        idx.append(len(dates) - 1)
+    out = {"dates": [dates[i] for i in idx], "etf": [float(etf_nav[i]) for i in idx]}
+    for k in ("strategy", "placebo"):
+        q = np.quantile(res[k][:, idx], [0.1, 0.5, 0.9], axis=0)
+        out[k] = {"p10": q[0].tolist(), "p50": q[1].tolist(), "p90": q[2].tolist()}
+    return out
+
+
 def yearly(navs: np.ndarray, dates: List[str]) -> Dict[str, float]:
     ys = [acc.yearly_returns(x, dates) for x in navs]
     return {y: float(np.median([r[y] for r in ys])) for y in ys[0]}
@@ -352,7 +410,7 @@ def judge(inp: Inputs, etf: pd.Series, runs: int = RUNS, log=print) -> dict:
     dates = m.dates[first:last + 1]
     t0 = time.monotonic()
     main = acc.run_mc(m, inp.lists, inp.pools, inp.terc, acc.PRIMARY, runs, first, last,
-                      SEED_S, SEED_P)
+                      SEED_S, SEED_P, log_placebo=True)
     log(f"[account] 本番の規則: {time.monotonic() - t0:.0f}秒")
     e = etf_on(pd.DatetimeIndex(dates), etf)
     etf_total = e[-1] / e[0] * (1 - acc.PRIMARY.cost) / (1 + acc.PRIMARY.cost) - 1
@@ -367,7 +425,13 @@ def judge(inp: Inputs, etf: pd.Series, runs: int = RUNS, log=print) -> dict:
               "yearly": {"strategy": yearly(main["strategy"], dates),
                          "placebo": yearly(main["placebo"], dates),
                          "etf": acc.yearly_returns(e / e[0], dates)},
+              "detail": {"strategy": trade_detail(main["log"], runs),
+                         "placebo": trade_detail(main["placebo_log"], runs),
+                         "placebo_skips_per_run": {k: v / runs for k, v in
+                                                   (main["placebo_skips"] or {}).items()}},
+              "curves": nav_curves(main, dates, e / e[0]),
               "variants": {}}
+    del main
     for name, rules in VARIANTS:
         t1 = time.monotonic()
         r = acc.run_mc(m, inp.lists, inp.pools, inp.terc, rules, runs, first, last, SEED_S, SEED_P)
@@ -412,6 +476,19 @@ def judgment_markdown(res: dict, today: str) -> List[str]:
         out.append(f"| {k} | {pct(y['strategy'][k], 1)} | {pct(y['placebo'][k], 1)} | "
                    f"{pct(y['etf'].get(k, float('nan')), 1)} |")
     ex = t.get("exits", {})
+    ds, dp = res["detail"]["strategy"], res["detail"]["placebo"]
+    out += ["", "出口の内訳（§2 の規則。1 回あたり。本番の口座 / 置き換え口座）:", "",
+            "| 出口 | 件数 | 割合 | 平均損益 | プラスの割合 |", "| --- | ---: | ---: | ---: | ---: |"]
+    for k in sorted(set(ds.get("exits", {})) | set(dp.get("exits", {})),
+                    key=lambda k: -ds.get("exits", {}).get(k, {}).get("per_run", 0)):
+        a, b = ds.get("exits", {}).get(k, {}), dp.get("exits", {}).get(k, {})
+        out.append(f"| {EXIT_NAMES.get(k, k)} | {a.get('per_run', 0):.0f} / {b.get('per_run', 0):.0f} | "
+                   f"{a.get('share', 0):.1%} / {b.get('share', 0):.1%} | "
+                   f"{pct(a.get('pnl_mean', np.nan))} / {pct(b.get('pnl_mean', np.nan))} | "
+                   f"{a.get('win_rate', np.nan):.1%} / {b.get('win_rate', np.nan):.1%} |")
+    out.append(f"| 全体 | {ds.get('trades_per_run', 0):.0f} / {dp.get('trades_per_run', 0):.0f} | ― | "
+               f"{pct(ds.get('pnl_mean', np.nan))} / {pct(dp.get('pnl_mean', np.nan))} | "
+               f"{ds.get('win_rate', np.nan):.1%} / {dp.get('win_rate', np.nan):.1%} |")
     out += ["", "§2 の規則の売買（全回の平均）:", "",
             f"- 1 回あたりの売買 {t['trades_per_run']:.0f} 件、1 件の平均損益 {pct(t.get('pnl_mean', np.nan))}、"
             f"平均保有 {t.get('days_mean', float('nan')):.1f} 日",
@@ -545,7 +622,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     inp = build_inputs(rows, univ, days, prices, load_exclusions(account_dir))
     period = (f"{days['date'].min():%Y-%m-%d}", f"{days['date'].max():%Y-%m-%d}")
     etf = fetch_etf(period[0], period[1])
-    report = check_report(inp, rows, univ, days, meta, etf, holidays)
+    jt = jump_table(inp)
+    jt.to_csv(account_dir / "jumps.csv", index=False, float_format="%.6g")
+    report = check_report(inp, rows, univ, days, meta, etf, holidays, jt)
     print("\n".join(report))
     if not args.judge:
         print("[account] 空運転: 口座の成績と d_t は計算していない（--judge で 1 回だけ）")
