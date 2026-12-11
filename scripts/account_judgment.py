@@ -75,12 +75,20 @@ class Inputs:
 
 
 def market_from_long(prices: pd.DataFrame, days: pd.DatetimeIndex, tickers: List[str]) -> acc.Market:
-    """縦持ちの四本値（ticker, date, open, high, low, close）を、日 × 銘柄の配列にする。"""
-    p = prices[prices["ticker"].isin(tickers) & prices["date"].isin(days)]
+    """縦持ちの四本値（ticker, date, open, high, low, close）を、日 × 銘柄の配列にする。
+
+    足の無い日は NaN。store は (ticker, date) で一意なので、位置を引いて直接書き込む
+    （pivot より軽い。全期間・全銘柄で 1 GB ほど少なく済む）。"""
+    days = pd.DatetimeIndex(days)
+    di = days.get_indexer(pd.DatetimeIndex(prices["date"]))
+    ti = pd.Index(list(tickers)).get_indexer(prices["ticker"])
+    ok = (di >= 0) & (ti >= 0)
+    di, ti = di[ok], ti[ok]
     arrays = []
     for k in ("open", "high", "low", "close"):
-        w = p.pivot(index="date", columns="ticker", values=k).reindex(index=days, columns=tickers)
-        arrays.append(np.array(w.to_numpy(dtype=float), copy=True))
+        a = np.full((len(days), len(tickers)), np.nan)
+        a[di, ti] = prices[k].to_numpy(dtype=float)[ok]
+        arrays.append(a)
     return acc.Market([f"{d:%Y-%m-%d}" for d in days], list(tickers), *arrays)
 
 
@@ -132,7 +140,10 @@ def build_inputs(rows: pd.DataFrame, univ: pd.DataFrame, days: pd.DataFrame,
     atrp[di, ci] = u["atr_pct"].to_numpy(dtype=float)
     order = np.argsort(di, kind="stable")
     cuts = np.searchsorted(di[order], np.arange(len(dates) + 1))
-    ubd = {i: ci[order][cuts[i]:cuts[i + 1]] for i in range(len(dates))}
+    # sort once: every day's slice is a view of this one array (slicing a fresh ci[order]
+    # per day would keep a full copy alive for every day, about 40 GB at full size)
+    ci_sorted = ci[order]
+    ubd = {i: ci_sorted[cuts[i]:cuts[i + 1]] for i in range(len(dates))}
     pools, terc = acc.build_pools(lists, ubd, atrp, m.c)
     notes = [f"除外（§9）: {t} {r}" for t, r in sorted((exclude or {}).items())]
     return Inputs(m, lists, pools, terc, ubd, 0, len(dates) - 1, notes)
