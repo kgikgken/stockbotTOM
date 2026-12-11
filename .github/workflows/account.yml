@@ -1,0 +1,158 @@
+name: account
+
+# docs/PREREGISTRATION_ACCOUNT.md: 口座シミュレーションでリストの力を確かめる。
+#
+# mode:
+#   replay  … 2017-03-15〜2026-01-30 の成立リストを今の pattern.py で再生する（§4・§10-2）。
+#             中断再開できる。1 回で終わらなければ、もう一度 replay で起動すると続きから進む。
+#             全日そろったら data/account/ にまとめてコミットし、空運転の点検を出す
+#   dry-run … 点検だけ（件数・データ。口座の成績と d_t は計算しない。§10-4）
+#   judge   … §5 の判定と §8 の表。**1 回だけ。** confirm に JUDGE-ONCE を入れないと走らない。
+#             結果は文書の末尾と data/account/judgment.json に残してコミットする
+#   forward … §7 の前向きの確認。判定日 2026-12-11 から 250 営業日に達するまでは何もしない。
+#             confirm に FORWARD-ONCE を入れないと走らない
+#
+# **ホールドアウトは読まない**（BACKTEST.md §12.7「以後どの仮説にも使わない」・CLAUDE.md）。
+# 期間はホールドアウトの前日までで、四本値もホールドアウトの始まりより前で打ち切る。
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "replay / dry-run / judge / forward"
+        required: true
+        default: "replay"
+      confirm:
+        description: "judge は JUDGE-ONCE、forward は FORWARD-ONCE"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+# 配信（data-daily）とは別のグループにする。再生は数時間かかり、同じグループだと
+# その間の配信が止まる。store は読むだけ（cache/restore）で、コミットするのは
+# data/account と docs/PREREGISTRATION_ACCOUNT.md だけなので配信のコミットとは重ならない
+concurrency:
+  group: account
+  cancel-in-progress: false
+
+jobs:
+  account:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Confirm
+        run: |
+          mode="${{ github.event.inputs.mode }}"
+          confirm="${{ github.event.inputs.confirm }}"
+          case "$mode" in
+            replay|dry-run) ;;
+            judge)   [ "$confirm" = "JUDGE-ONCE" ]   || { echo "judge は confirm に JUDGE-ONCE を入れる（§5。1 回だけ）"; exit 1; } ;;
+            forward) [ "$confirm" = "FORWARD-ONCE" ] || { echo "forward は confirm に FORWARD-ONCE を入れる（§7。1 回だけ）"; exit 1; } ;;
+            *) echo "mode は replay / dry-run / judge / forward"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e .
+
+      - name: Restore store (read-only)
+        if: github.event.inputs.mode != 'forward'
+        uses: actions/cache/restore@v4
+        with:
+          path: data/store
+          key: store-v2-${{ github.run_id }}
+          restore-keys: |
+            store-v2-
+
+      # 日別の再生ファイル。キャッシュは 7 日使わないと消えるので、成果物にも上げる
+      - name: Restore replay
+        if: github.event.inputs.mode == 'replay'
+        uses: actions/cache/restore@v4
+        with:
+          path: data/account_replay
+          key: account-replay-v1-${{ github.run_id }}
+          restore-keys: |
+            account-replay-v1-
+
+      - name: Tests
+        run: python -m unittest discover -s tests -t .
+
+      - name: Store coverage
+        if: github.event.inputs.mode == 'replay'
+        run: python scripts/store_coverage.py
+
+      # 運用（data.yml）と同じユニバースの値。--max-minutes は 6 時間の上限より前に止めて、
+      # キャッシュの保存とコミットの時間を残すため
+      - name: Replay
+        if: github.event.inputs.mode == 'replay'
+        env:
+          K: "3"
+          MIN_ADV_JPY: "200000000"
+          MIN_PRICE: "200"
+          MIN_HISTORY_BARS: "250"
+        run: python -m stockbot.cli account-replay --max-minutes 280
+
+      - name: Save replay
+        if: always() && github.event.inputs.mode == 'replay'
+        uses: actions/cache/save@v4
+        with:
+          path: data/account_replay
+          key: account-replay-v1-${{ github.run_id }}
+
+      - name: Upload replay
+        if: always() && github.event.inputs.mode == 'replay'
+        uses: actions/upload-artifact@v4
+        with:
+          name: account-replay-${{ github.run_id }}
+          path: data/account_replay
+          retention-days: 90
+          if-no-files-found: ignore
+
+      # 空運転（replay・dry-run）は件数とデータの点検だけ。成績は計算しない
+      - name: Check (dry run)
+        if: github.event.inputs.mode == 'replay' || github.event.inputs.mode == 'dry-run'
+        run: |
+          if [ -f data/account/days.csv ]; then
+            python scripts/account_judgment.py
+          else
+            echo "data/account/days.csv が無い（再生がまだ全日そろっていない）"
+          fi
+
+      - name: Judge (once)
+        if: github.event.inputs.mode == 'judge'
+        run: python scripts/account_judgment.py --judge
+
+      - name: Forward check (once)
+        if: github.event.inputs.mode == 'forward'
+        run: python scripts/account_judgment.py --forward
+
+      - name: Commit
+        if: always()
+        run: |
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          git add data/account docs/PREREGISTRATION_ACCOUNT.md 2>/dev/null || true
+          git diff --cached --quiet || git commit -m "account: ${{ github.event.inputs.mode }} $(date -u +%F)"
+          if ! git push; then
+            git pull --rebase && git push
+          fi
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: account-${{ github.event.inputs.mode }}-${{ github.run_id }}
+          path: data/account
+          retention-days: 90
+          if-no-files-found: ignore

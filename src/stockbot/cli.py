@@ -60,6 +60,7 @@ from .screener import pattern_record, record, resolver
 from .validation import (pattern_exit, pattern_replay, pattern_report,
                          pattern_stop, pattern_strata, pattern_target)
 from .validation import pattern_early
+from .validation import account_replay
 from .validation.layer1 import DATA_QUALITY_EXCLUDED_TICKERS
 from .universe.build import build_universe, liquidity_stats, load_latest_universe, save_universe, summarize
 
@@ -1006,6 +1007,56 @@ def step_pattern_replay(cfg: Settings, window: str, include_holdout: bool,
                        include_holdout=include_holdout, log=log)
 
 
+def step_account_replay(cfg: Settings, start: str = "", end: str = "",
+                        max_minutes: float | None = None, log=print) -> dict | None:
+    """口座の検証に使う成立リストを再生し、全日そろったら年ごとにまとめる
+    （docs/PREREGISTRATION_ACCOUNT.md §4・§10-2）。
+
+    出力は `data/account_replay/`（日別。Actions cache と成果物で受け渡す）と、
+    全日そろったときの `data/account/`（年ごとにまとめたもの。コミットする）。
+    **ホールドアウトは読まない**（期間はホールドアウトの前日まで。`account_replay.replay`
+    が四本値もホールドアウトの前で打ち切る）。
+
+    DRYRUN では合成データで期間の終わりの 40 日ほどだけを再生する（経路の確認用）。
+    """
+    s = pd.Timestamp(start) if start else account_replay.PERIOD[0]
+    e = pd.Timestamp(end) if end else account_replay.PERIOD[1]
+    holidays = account_replay.load_holidays(account_replay.HOLIDAYS_CSV)
+    if cfg.dryrun:
+        listed = synthetic_listed(60)
+        ohlcv = make_synthetic(listed["ticker"].tolist(), n_bars=420, end=e)
+        if not start:
+            s = next(iter(ohlcv.values())).index[380]
+    else:
+        store = OhlcvStore(cfg.store_dir, cfg.daily_dir)
+        ohlcv = from_long(store.load())
+        listed = _load_listed_cached(cfg, log)
+    if not ohlcv:
+        log("[account-replay] 四本値が無いためスキップ")
+        return None
+    sectors = dict(zip(listed["ticker"].astype(str),
+                       listed.get("sector33", pd.Series("", index=listed.index))))
+    out_dir = cfg.data_dir / "account_replay"
+    res = account_replay.replay(ohlcv, listed, out_dir, s, e, cfg.k,
+                                min_adv_jpy=cfg.min_adv_jpy, min_price=cfg.min_price,
+                                holidays=holidays, sectors=sectors,
+                                min_history_bars=cfg.min_history_bars,
+                                max_minutes=max_minutes, log=log)
+    if res["left"]:
+        log(f"[account-replay] 残り {res['left']}日。もう一度実行すると続きから再生する")
+        return res
+    last_bar = max((df.index.max() for t, df in ohlcv.items()
+                    if t != IDX_TICKER and df is not None and len(df)), default=pd.NaT)
+    meta = {"period": [f"{s:%Y-%m-%d}", f"{e:%Y-%m-%d}"], "k": cfg.k,
+            "min_adv_jpy": cfg.min_adv_jpy, "min_price": cfg.min_price,
+            "min_history_bars": cfg.min_history_bars, "dryrun": cfg.dryrun,
+            "store_last_bar": f"{last_bar:%Y-%m-%d}" if pd.notna(last_bar) else "",
+            "dropped_holiday_bars": res["dropped_bars"], "dropped_days": res["dropped_days"],
+            "created_at": f"{_now():%Y-%m-%d %H:%M} JST"}
+    account_replay.collect(out_dir, cfg.data_dir / "account", res["dates"], meta, log=log)
+    return res
+
+
 def step_pattern_exit(cfg: Settings, window: str, include_holdout: bool,
                       log=print) -> None:
     """ATR 基準の出口を当てて集計する（docs/BACKTEST.md §10）。
@@ -1504,7 +1555,7 @@ def main(argv: list[str] | None = None) -> int:
                                        "pattern-replay", "pattern-report", "pattern-exit",
                                        "pattern-stop", "pattern-target",
                                        "pattern-strata", "pattern-early",
-                                       "refetch-tickers"])
+                                       "refetch-tickers", "account-replay"])
     ap.add_argument("--window", choices=list(PATTERN_WINDOWS), default="search",
                     help="バックテストの窓（docs/BACKTEST.md §1）")
     ap.add_argument("--tickers", default="",
@@ -1512,6 +1563,11 @@ def main(argv: list[str] | None = None) -> int:
     # **ホールドアウトはこれを明示したときだけ**（CLAUDE.md の絶対規則）
     ap.add_argument("--include-holdout", action="store_true",
                     help="ホールドアウトを生成する（確認窓を通過してから・1回のみ）")
+    # 口座の検証の再生（docs/PREREGISTRATION_ACCOUNT.md §10-2）。空なら §4 の期間
+    ap.add_argument("--start", default="", help="account-replay の開始日（YYYY-MM-DD）")
+    ap.add_argument("--end", default="", help="account-replay の終了日（YYYY-MM-DD）")
+    ap.add_argument("--max-minutes", type=float, default=None,
+                    help="account-replay をこの分数で止める（続きは次の実行で）")
     args = ap.parse_args(argv)
     cfg = Settings.from_env()
     log = print
@@ -1555,6 +1611,8 @@ def main(argv: list[str] | None = None) -> int:
             step_pattern_strata(cfg, args.window, args.include_holdout, log)
         elif args.command == "pattern-early":
             step_pattern_early(cfg, args.window, args.include_holdout, log)
+        elif args.command == "account-replay":
+            step_account_replay(cfg, args.start, args.end, args.max_minutes, log)
         elif args.command == "resolve":
             step_resolve(cfg, log)
         elif args.command == "notify":
