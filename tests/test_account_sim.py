@@ -227,6 +227,12 @@ class ReferenceTest(unittest.TestCase):
         r2 = acc.run_mc(m, lists_mod, pools, terc, acc.PRIMARY, 5, 0, 79, 11, 12)
         np.testing.assert_array_equal(r1["strategy"], r2["strategy"])
         np.testing.assert_array_equal(r1["placebo"], r2["placebo"])
+        # recording the placebo trades does not change any draw
+        r3 = acc.run_mc(m, lists_mod, pools, terc, acc.PRIMARY, 5, 0, 79, 11, 12, log_placebo=True)
+        np.testing.assert_array_equal(r1["placebo"], r3["placebo"])
+        np.testing.assert_array_equal(r1["strategy"], r3["strategy"])
+        self.assertGreater(len(r3["placebo_log"]), 0)
+        self.assertIsNone(r1["placebo_log"])
 
 
 class StatsTest(unittest.TestCase):

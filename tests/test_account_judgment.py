@@ -124,6 +124,8 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("点検", out)
         self.assertIn("空運転", out)
+        jt = pd.read_csv(self.w.account / "jumps.csv")
+        self.assertEqual(list(jt.columns), aj.JUMP_COLS)
         self.assertFalse((self.w.account / "judgment.json").exists())
         self.assertEqual(self.doc.read_text(encoding="utf-8"), "# doc\n")
 
@@ -171,6 +173,16 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(set(r1["variants"]), {n for n, _ in aj.VARIANTS})
         md = aj.judgment_markdown(r1, "2027-01-01")
         self.assertTrue(any("判定1" in x for x in md))
+        self.assertTrue(any("出口の内訳" in x for x in md))
+        for k in ("strategy", "placebo"):
+            d = r1["detail"][k]
+            self.assertAlmostEqual(sum(e["share"] for e in d["exits"].values()), 1.0)
+            self.assertAlmostEqual(sum(d["hist"]), d["trades_per_run"])
+            self.assertEqual(len(d["hist"]), len(aj.PNL_EDGES) - 1)
+            c = r1["curves"][k]
+            self.assertEqual(len(c["p50"]), len(r1["curves"]["dates"]))
+            self.assertTrue(all(a <= b <= x for a, b, x in zip(c["p10"], c["p50"], c["p90"])))
+        self.assertEqual(r1["curves"]["dates"][-1], r1["period"][1])
 
     def test_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:

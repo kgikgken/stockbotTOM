@@ -290,11 +290,12 @@ def simulate(m: Market, lists, rules: Rules, rng, first: int, last: int,
 
 
 def run_mc(m: Market, lists, pools, terc, rules: Rules, runs: int, first: int, last: int,
-           seed_s: int, seed_p: int, with_log: bool = True) -> dict:
+           seed_s: int, seed_p: int, with_log: bool = True, log_placebo: bool = False) -> dict:
     """本番の口座と置き換え口座をそれぞれ runs 回。乱数の種は固定（§2）。
 
     LINE の並び順で選ぶとき（pick="order"）は本番の口座に乱数が入らないので 1 回だけ動かして
-    runs 回ぶん並べる（log と skips も 1 回ぶん）。置き換え口座は毎回割り当てを引き直す。"""
+    runs 回ぶん並べる（log と skips も 1 回ぶん）。置き換え口座は毎回割り当てを引き直す。
+    log_placebo=True なら置き換え口座の売買も記録する（乱数の引き方は変わらない）。"""
     rs, rp = np.random.default_rng(seed_s), np.random.default_rng(seed_p)
     log: list = [] if with_log else None
     skips: dict = {}
@@ -305,9 +306,13 @@ def run_mc(m: Market, lists, pools, terc, rules: Rules, runs: int, first: int, l
         navs_s = np.array([simulate(m, lists, rules, rs, first, last, log, skips)
                            for _ in range(runs)])
     keep = rules.pick == "order"
+    log_p: list = [] if log_placebo else None
+    skips_p: dict = {}
     navs_p = np.array([simulate(m, placebo_lists(lists, pools, terc, rp, keep), rules, rp,
-                                first, last) for _ in range(runs)])
+                                first, last, log_p, skips_p if log_placebo else None)
+                       for _ in range(runs)])
     return {"strategy": navs_s, "placebo": navs_p, "log": log, "skips": skips,
+            "placebo_log": log_p, "placebo_skips": skips_p if log_placebo else None,
             "strategy_runs": 1 if rules.pick == "order" else runs}
 
 
