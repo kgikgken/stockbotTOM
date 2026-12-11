@@ -129,6 +129,17 @@ class MainTest(unittest.TestCase):
         self.assertFalse((self.w.account / "judgment.json").exists())
         self.assertEqual(self.doc.read_text(encoding="utf-8"), "# doc\n")
 
+    def test_dry_run_keeps_the_jump_list_the_exclusions_came_from(self):
+        self._main()
+        before = (self.w.account / "jumps.csv").read_text(encoding="utf-8")
+        pd.DataFrame({"ticker": ["0001.T"], "reason": ["test"]}).to_csv(
+            self.w.account / "exclude.csv", index=False)
+        code, out = self._main()
+        self.assertEqual(code, 0)
+        self.assertEqual((self.w.account / "jumps.csv").read_text(encoding="utf-8"), before)
+        self.assertTrue((self.w.account / "jumps_after_exclusion.csv").exists())
+        self.assertIn("データ不良で外した銘柄（exclude.csv）: 1銘柄", out)
+
     def test_judge_once(self):
         code, out = self._main("--judge")
         self.assertEqual(code, 0)

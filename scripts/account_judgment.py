@@ -623,7 +623,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     period = (f"{days['date'].min():%Y-%m-%d}", f"{days['date'].max():%Y-%m-%d}")
     etf = fetch_etf(period[0], period[1])
     jt = jump_table(inp)
-    jt.to_csv(account_dir / "jumps.csv", index=False, float_format="%.6g")
+    # jumps.csv keeps the list the exclusions were decided from (§10.1); after the
+    # exclusions the remaining bars go to a separate file
+    name = "jumps_after_exclusion.csv" if inp.notes else "jumps.csv"
+    jt.to_csv(account_dir / name, index=False, float_format="%.6g")
     report = check_report(inp, rows, univ, days, meta, etf, holidays, jt)
     print("\n".join(report))
     if not args.judge:
