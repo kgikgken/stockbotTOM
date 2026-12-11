@@ -1,7 +1,8 @@
 # CLAUDE.md — 作業規約（Claude Code / 実装者向け）
 
 このリポジトリは日本株のスイングトレード向けのチャートパターン検出（stockbotTOM v8）。
-毎営業日 7:00 JST に GitHub Actions で動き、条件を満たした銘柄を LINE に画像で配信する。
+毎営業日 18:13 JST（引け後。2026-12-11 に 7:00 JST から変更）に GitHub Actions で動き、
+条件を満たした銘柄を LINE に画像で配信する。
 **ランキングではない。** 並びは 20 日平均売買代金の降順＝**流動性順であって優劣ではない**
 （`docs/PATTERN.md` §6.6。「上がりやすい順」に並べる根拠は得られていない）。
 
@@ -32,7 +33,9 @@
    ここ（§12.6 が現在の検定数）
 4. `docs/PREREGISTRATION_H123.md` — 仮説 1・2・3 の事前登録（2026-09-19 確定）。
    **H1 の判定期限は 2027-03-31。** §4.2 の無効化条件に触れる変更をしない
-5. `docs/RESEARCH.md` — 根拠。設計を変える根拠にはしない（変えるのは設計責任者）
+5. `docs/PREREGISTRATION_ACCOUNT.md` — 口座シミュレーションの事前登録 v2（2026-12-11）。
+   **§9 の無効化条件に触れる変更をしない。** 判定は `account.yml` の judge で 1 回だけ
+6. `docs/RESEARCH.md` — 根拠。設計を変える根拠にはしない（変えるのは設計責任者）
 
 `docs/SPEC.md` は撤去済みスクリーナーの記録。**正の情報源ではない。** 現行の決定事項は
 `PATTERN.md`。
@@ -96,6 +99,7 @@
                  pattern_replay.py  pattern_report.py（再生と集計）
                  pattern_exit.py  pattern_stop.py  pattern_target.py（§10・§11・§12）
                  pattern_strata.py（§13 の記述統計）
+                 account_replay.py  account_sim.py（口座の検証。PREREGISTRATION_ACCOUNT.md）
     render/      context.py  template.html  render.py
   tests/
   docs/

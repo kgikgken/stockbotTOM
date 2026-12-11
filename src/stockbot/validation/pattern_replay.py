@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -232,8 +232,34 @@ def replay_one_day(date_t: pd.Timestamp, prepared: dict, universe,
 
     prepared は `_prepared` の出力、universe はその日のユニバース銘柄の並び。
     """
+    rows, positions = detect_one_day(date_t, prepared, universe, sectors, k)
+    if not rows:
+        return pd.DataFrame(columns=REPLAY_COLS)
+
+    # ベンチマークは**ユニバース全銘柄**で計算する（成立した銘柄だけではない）
+    bench = labels_mod.universe_benchmark_returns(
+        {t: prepared[t]["df"] for t in universe if t in prepared}, date_t, (horizon,))
+
+    bench_r20 = float(bench.get(horizon, {}).get("mean", np.nan))
+
+    out = []
+    for row in rows:
+        df = prepared[row["ticker"]]["df"]
+        out.append({**row,
+                    **label_one(df, positions[row["ticker"]], row, bench_r20, horizon)})
+    return pd.DataFrame(out)[REPLAY_COLS]
+
+
+def detect_one_day(date_t: pd.Timestamp, prepared: dict, universe,
+                   sectors: Dict[str, str], k: int) -> Tuple[List[dict], Dict[str, int]]:
+    """T 1 日ぶんの**検出だけ**（ラベルは付けない）。T の引けまでのバーしか読まない。
+
+    戻り値: (成立した行の並び（`DETECT_COLS`）, {銘柄: T の位置})。
+    `replay_one_day` と口座の再生（`account_replay`・PREREGISTRATION_ACCOUNT.md §4）が
+    同じ行を作るように、ここを共有する。
+    """
     rows: List[dict] = []
-    positions: dict = {}
+    positions: Dict[str, int] = {}
     for ticker in universe:
         item = prepared.get(ticker)
         if item is None:
@@ -263,21 +289,7 @@ def replay_one_day(date_t: pd.Timestamp, prepared: dict, universe,
                         "already_at_target": bool(np.isfinite(target)
                                                   and close_t >= target)})
             rows.append(row)
-    if not rows:
-        return pd.DataFrame(columns=REPLAY_COLS)
-
-    # ベンチマークは**ユニバース全銘柄**で計算する（成立した銘柄だけではない）
-    bench = labels_mod.universe_benchmark_returns(
-        {t: prepared[t]["df"] for t in universe if t in prepared}, date_t, (horizon,))
-
-    bench_r20 = float(bench.get(horizon, {}).get("mean", np.nan))
-
-    out = []
-    for row in rows:
-        df = prepared[row["ticker"]]["df"]
-        out.append({**row,
-                    **label_one(df, positions[row["ticker"]], row, bench_r20, horizon)})
-    return pd.DataFrame(out)[REPLAY_COLS]
+    return rows, positions
 
 
 def day_path(output_dir: Path, date_t: pd.Timestamp) -> Path:

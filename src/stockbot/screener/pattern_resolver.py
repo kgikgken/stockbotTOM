@@ -40,6 +40,12 @@ from .record import as_calendar_date, stamped_name
 # 押し目型の 5 本（SCREENER.md §3.3）とは別の数字である
 PATTERN_HORIZON_DAYS = 20
 
+# 配信のあとの株式分割（PREREGISTRATION_H123.md §9.3-1・PREREGISTRATION_ACCOUNT.md §10-7）。
+# 記録の水準は配信時点の株価の尺度で、store は分割のあと過去にさかのぼって調整し直される。
+# 判定日の終値が記録の `close_t` とこれ以上ずれていたら、記録の水準を store の尺度に直す。
+# 日本株の分割・併合は 1:1.1 でも 9% 動くので、2% なら分割と取り違えない
+SPLIT_RESCALE_TOL = 0.02
+
 PATTERN_OUTCOME_PREFIX = "pattern_outcome_"
 PATTERN_OUTCOME_SUFFIX = ".csv"
 
@@ -98,6 +104,11 @@ def resolve_row(row: pd.Series, df: Optional[pd.DataFrame],
 
     **判定に使った値は記録から読む**（`pattern_low` / `target` / `atr_t`）。窓の中の
     値動きだけを OHLCV から読む。結果付けは条件を一切参照しない。
+
+    **配信のあとに分割があった銘柄**は、判定日の終値が記録の `close_t` と
+    `SPLIT_RESCALE_TOL` 以上ずれる（store が過去を調整し直すため）。そのときは
+    `pattern_low` / `target` / `atr_t` に「store の判定日の終値 ÷ 記録の close_t」を掛けて
+    store の尺度にそろえる（PREREGISTRATION_H123.md §9.3-1）。判定の値そのものは変えない。
     """
     out: dict = {c: np.nan for c in PATTERN_OUTCOME_COLS}
     out.update({
@@ -138,6 +149,13 @@ def resolve_row(row: pd.Series, df: Optional[pd.DataFrame],
     c = df["Close"].to_numpy(dtype=float)
     win = slice(start, end + 1)
 
+    scale = 1.0
+    close_t = _f(row.get("close_t"))
+    if np.isfinite(close_t) and close_t > 0 and np.isfinite(c[t_pos]) and c[t_pos] > 0:
+        ratio = float(c[t_pos]) / close_t
+        if abs(ratio - 1.0) > SPLIT_RESCALE_TOL:
+            scale = ratio
+
     entry_open = float(o[start])
     close_h = float(c[end])
     max_high = float(np.nanmax(h[win]))
@@ -153,12 +171,12 @@ def resolve_row(row: pd.Series, df: Optional[pd.DataFrame],
     if np.isfinite(entry_open):
         out["mfe"] = max_high - entry_open
         out["mae"] = min_low - entry_open
-        atr = _f(row.get("atr_t"))
+        atr = _f(row.get("atr_t")) * scale
         if np.isfinite(atr) and atr > 0:
             out["mfe_atr"] = out["mfe"] / atr
             out["mae_atr"] = out["mae"] / atr
 
-    stop, target = _f(row.get("pattern_low")), _f(row.get("target"))
+    stop, target = _f(row.get("pattern_low")) * scale, _f(row.get("target")) * scale
     if np.isfinite(stop):
         day = _first_day(lo[win] < stop)
         out["broke_stop"] = day is not None

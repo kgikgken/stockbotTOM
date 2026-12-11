@@ -26,3 +26,8 @@ data-dryrun/pattern_exit/
 # §16 の出口シミュレーション（日次ファイルで肥大する。成果物で受け渡す）
 data/pattern_early/
 data-dryrun/pattern_early/
+# 口座の検証の日別の再生ファイル（docs/PREREGISTRATION_ACCOUNT.md §10-2）。キャッシュと成果物で
+# 受け渡す。年ごとにまとめた data/account/ はコミットする
+data/account_replay/
+data-dryrun/account_replay/
+data-dryrun/account/

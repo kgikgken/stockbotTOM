@@ -262,3 +262,29 @@ class ResolvePendingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SplitAfterDeliveryTest(unittest.TestCase):
+    """配信のあとの分割で store が過去を調整し直しても、記録の水準を同じ尺度で比べる
+    （PREREGISTRATION_H123.md §9.3-1）。"""
+
+    def test_levels_follow_a_later_split(self):
+        # recorded at close_t=100 (target 110, stop 90); the store now shows a 1:2 split
+        highs = [50.0] * 3 + [56.0] * 18      # 112 before the split: above the target
+        lows = [50.0] * 21
+        out = resolve_row(record(), bars([50.0] * 21, highs=highs, lows=lows))
+        self.assertTrue(bool(out["reached_target"]))
+        self.assertFalse(bool(out["broke_stop"]))   # 50 is 100 before the split
+        self.assertTrue(bool(out["success"]))
+        self.assertAlmostEqual(out["mfe_atr"], (56.0 - 50.0) / 2.5)
+
+    def test_without_the_rescale_the_split_would_read_as_a_stop(self):
+        out = resolve_row(record(close_t=50.0), bars([50.0] * 21))
+        self.assertTrue(bool(out["broke_stop"]))      # levels taken as they are
+
+    def test_small_revisions_are_left_alone(self):
+        df = bars([100.5] * 21, highs=[100.5] * 2 + [110.2] * 19)
+        out = resolve_row(record(), df)
+        self.assertTrue(bool(out["reached_target"]))
+        self.assertEqual(out["reached_target_day"], 2)
+        self.assertAlmostEqual(out["mfe_atr"], (110.2 - 100.5) / 5.0)
