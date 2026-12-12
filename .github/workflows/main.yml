@@ -1,0 +1,34 @@
+name: stockbot-scheduler
+
+on:
+  schedule:
+    # 平日 8:27 JST の 1 回だけ（2026-12-12 変更。当時は毎日 8:27 と 8:30 の 2 回）
+    - cron: "27 23 * * 0-4"
+  workflow_dispatch:
+
+jobs:
+  run-script:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # pandas は当時の 2 系に固定（3 系は挙動が変わったため）
+          pip install yfinance "pandas<3" numpy requests
+
+      # 2026-12-12: 今の配信と同じ Worker（stockbot-worker）経由で LINE に送る
+      # （LINE のトークンは Worker 側。当時は secrets.LINE_TOKEN で一斉送信）
+      - name: Run main.py
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          WORKER_AUTH_TOKEN: ${{ secrets.WORKER_AUTH_TOKEN }}
+        run: python main.py
