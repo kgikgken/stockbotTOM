@@ -152,6 +152,15 @@ def test_saucer_with_platform():
     assert s["vol_ok"]
 
 
+def test_v_shaped_bottom_is_not_a_saucer():
+    lead = np.linspace(800, 1000, 60)
+    v_shape = np.r_[np.linspace(1000, 700, 35), np.linspace(700, 1000, 35)]   # 急な V 字
+    platform = 960 + 15 * np.sin(np.arange(6))
+    brk = np.array([990, 1010, 1030, 1055])
+    close = np.r_[lead, v_shape, platform, brk]
+    assert sh.saucer_breakout(weekly(close, spread=0.02)) is None
+
+
 def test_weekly_candles_red_soldiers_at_lows_and_engulfing_at_highs():
     down = np.linspace(2000, 1000, 80)
     rows = [(x * 1.01, x * 1.02, x * 0.98, x) for x in down]

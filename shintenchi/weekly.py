@@ -35,6 +35,8 @@ TOP_VOL_RATIO = 1.4          # 高値圏の「値動きが荒い」: 直近の�
 TOP_RUNUP = 0.80             # 3年の安値から80%以上上げていたら「上げきった後」
 SAUCER_DEPTH = (0.15, 0.60)  # ラウンドボトムの深さ（左の縁からの下げ幅）
 PLATFORM_WEEKS = (3, 10)     # プラットフォームの長さ
+SAUCER_FLAT_ZONE = 0.35       # お椀の底: 底から深さの35%以内を「底のあたり」とみなし、
+SAUCER_FLAT_SHARE = 0.45      # そこにいた週が45%以上（V字の急な底は外す）
 PLATFORM_RANGE = 0.12        # プラットフォームの値幅の上限
 
 
@@ -197,6 +199,9 @@ def saucer_breakout(w: pd.DataFrame) -> Optional[dict]:
         # 丸い底: 真ん中の終値の平均が、左右の端より低い
         third = max(2, weeks // 3)
         if not (seg_c[third:-third].mean() < seg_c[:third].mean() and seg_c[third:-third].mean() < seg_c[-third:].mean()):
+            continue
+        # V字ではなくお椀の形: 底から深さの35%以内にいた週が45%以上（V字なら35%くらいにとどまる）
+        if np.mean(seg_c <= bottom + (rim_left - bottom) * SAUCER_FLAT_ZONE) < SAUCER_FLAT_SHARE:
             continue
         # 右側は縁の9割まで戻している
         if float(seg_h[-q:].max()) < rim_left * 0.9:
