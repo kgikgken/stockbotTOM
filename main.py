@@ -1,10 +1,13 @@
 
 import os
+import traceback
 import requests
 import yfinance as yf
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta, timezone
+
+import shintenchi  # 相場の一生チェック（新天地流）。2026-12-12 追加
 
 # ==========================================
 # 基本設定
@@ -14,7 +17,10 @@ UNIVERSE_CSV_PATH = "universe_jpx.csv"
 EARNINGS_CSV_PATH = "earnings_jpx.csv"
 CREDIT_CSV_PATH = "credit_jpx.csv"
 
-HISTORY_PERIOD = "4mo"   # 重くしすぎない程度に短縮
+# 2026-12-12: 4mo → 1y（新天地流の52週高値・75日線の向きに使う）。
+# 既存の判定はどれも直近60日以内の窓と移動平均だけなので、結果は変わらない。
+HISTORY_PERIOD = "1y"
+HISTORY_ROWS = 260
 MIN_HISTORY_DAYS = 60
 
 MIN_AVG_TURNOVER = 3e8   # 3億/日
@@ -207,7 +213,7 @@ def fetch_history(ticker: str) -> pd.DataFrame | None:
     if df is None or df.empty:
         return None
 
-    df = df.tail(100)
+    df = df.tail(HISTORY_ROWS)
     if len(df) < MIN_HISTORY_DAYS:
         return None
 
@@ -943,10 +949,12 @@ def classify_core_watch(entry_edge: int) -> str | None:
     return None
 
 
-def screen_all(market: dict) -> tuple[list[dict], list[dict], list[dict]]:
+def screen_all(market: dict) -> tuple[list[dict], list[dict], list[dict], dict]:
     core_rows: list[dict] = []
     watch_rows: list[dict] = []
     short_rows: list[dict] = []
+    # 新天地流に渡す日足（流動性だけ満たした銘柄。値動きの荒さでは落とさない＝放れを拾うため）
+    liquid: dict = {}
 
     for _, row in UNIVERSE.iterrows():
         ticker = row["ticker"]
@@ -960,6 +968,7 @@ def screen_all(market: dict) -> tuple[list[dict], list[dict], list[dict]]:
         # 共通のハードフィルタ（短期も中期も最低限は通す）
         if not passes_liquidity(df):
             continue
+        liquid[ticker] = (name, sector, df)
         if not passes_volatility(df):
             continue
         if not passes_event_risk(ticker, df):
@@ -1102,7 +1111,26 @@ def screen_all(market: dict) -> tuple[list[dict], list[dict], list[dict]]:
     watch_rows = sorted(watch_rows, key=lambda x: x["final_rank"], reverse=True)[:5]
     short_rows = sorted(short_rows, key=lambda x: x["score"], reverse=True)[:5]
 
-    return core_rows, watch_rows, short_rows
+    return core_rows, watch_rows, short_rows, liquid
+
+
+# ==========================================
+# 相場の一生チェック（新天地流）
+# ==========================================
+
+def run_shintenchi(liquid: dict) -> tuple[dict | None, str]:
+    """新天地流の判定。失敗しても日報の他の部分は止めない。"""
+    try:
+        weekly = shintenchi.fetch_weekly(list(liquid.keys()))
+        result = shintenchi.screen(liquid, weekly)
+        print(
+            f"shintenchi: 判定 {len(result['info'])} 銘柄 / 買い候補 {result['n_candidates']} / "
+            f"底打ち {len(result['bottoms'])} / 局面 {result['stages']} / エラー {result['errors']}"
+        )
+        return result, ""
+    except Exception as e:
+        traceback.print_exc()
+        return None, repr(e)
 
 
 # ==========================================
@@ -1223,8 +1251,14 @@ def build_line_messages() -> list[str]:
 
     market = calc_market_summary()
     risk_cfg = decide_risk_regime_action(market)
-    core, watch, short_rows = screen_all(market)
+    core, watch, short_rows, liquid = screen_all(market)
     top3_sectors, top_sector_name = fetch_topix17_moves()
+
+    # 新天地流: 本命・注目・短期の候補に、右側の局面や売り抜けの形があれば一行添える
+    sh_result, sh_error = run_shintenchi(liquid)
+    sh_info = sh_result["info"] if sh_result else {}
+    for r in core + watch + short_rows:
+        r["sh_warn"] = shintenchi.warning_line(sh_info.get(r["ticker"]))
 
     # ① 今日の結論＋TOP3＋相場3行
     msg1_lines: list[str] = []
@@ -1268,6 +1302,8 @@ def build_line_messages() -> list[str]:
                 msg2_lines.append(
                     f"   News: {r['news_flag']}（score {r['news_score']}）"
                 )
+            if r.get("sh_warn"):
+                msg2_lines.append(r["sh_warn"])
             msg2_lines.append("")
     else:
         msg2_lines.append("本命条件を満たす銘柄なし。今日は無理に攻めない選択もあり。")
@@ -1286,6 +1322,8 @@ def build_line_messages() -> list[str]:
                 msg3_lines.append(
                     f"   News: {r['news_flag']}（score {r['news_score']}）"
                 )
+            if r.get("sh_warn"):
+                msg3_lines.append(r["sh_warn"])
             msg3_lines.append("")
     else:
         msg3_lines.append("現時点で条件を満たす注目押し目候補は少ない。")
@@ -1305,6 +1343,8 @@ def build_line_messages() -> list[str]:
                 msg4_lines.append(
                     f"   News: {r['news_flag']}（score {r['news_score']}）"
                 )
+            if r.get("sh_warn"):
+                msg4_lines.append(r["sh_warn"])
             msg4_lines.append("")
     else:
         msg4_lines.append("現在、条件を満たす短期パターン候補はなし。")
@@ -1315,7 +1355,10 @@ def build_line_messages() -> list[str]:
     msg5_lines = [x_text, "", "Only the edge. Nothing else."]
     msg5 = "\n".join(msg5_lines).rstrip()
 
-    return [msg1, msg2, msg3, msg4, msg5]
+    # ⑥ 相場の一生チェック（新天地流）
+    msg6 = shintenchi.build_message(sh_result, sh_error)
+
+    return [msg1, msg2, msg3, msg4, msg5, msg6]
 
 
 # ==========================================
@@ -1331,7 +1374,7 @@ def send_line(messages: list[str]) -> None:
         auth = os.getenv("WORKER_AUTH_TOKEN", "").strip()
         if auth:
             headers["Authorization"] = f"Bearer {auth}"
-        for i, m in enumerate(messages[:5], 1):
+        for i, m in enumerate(messages, 1):
             try:
                 resp = requests.post(worker, headers=headers, json={"text": m}, timeout=30)
                 print(f"LINE status (message {i}):", resp.status_code)
@@ -1354,17 +1397,18 @@ def send_line(messages: list[str]) -> None:
         "Content-Type": "application/json",
         "Authorization": f"Bearer {token}",
     }
-    payload = {
-        "messages": [{"type": "text", "text": m} for m in messages[:5]]
-    }
-
-    try:
-        resp = requests.post(url, headers=headers, json=payload, timeout=10)
-        print("LINE status:", resp.status_code)
-        if resp.status_code != 200:
-            print("LINE response:", resp.text)
-    except Exception as e:
-        print("LINE送信エラー:", e)
+    # broadcast は 1 回に 5 通までなので、5 通ずつに分けて送る
+    for start in range(0, len(messages), 5):
+        payload = {
+            "messages": [{"type": "text", "text": m} for m in messages[start:start + 5]]
+        }
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=10)
+            print("LINE status:", resp.status_code)
+            if resp.status_code != 200:
+                print("LINE response:", resp.text)
+        except Exception as e:
+            print("LINE送信エラー:", e)
 
 
 # ==========================================
@@ -1386,6 +1430,14 @@ def main() -> None:
             f.write(messages[4])
     except Exception:
         pass
+
+    # お試し実行（DRY_RUN=1）: LINE には送らず、文面を表示するだけ
+    if os.getenv("DRY_RUN", "").strip() not in ("", "0"):
+        print("DRY_RUN のため LINE には送りません。")
+        for i, m in enumerate(messages, 1):
+            print(f"\n===== MESSAGE {i} =====")
+            print(m)
+        return
 
     send_line(messages)
 
