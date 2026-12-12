@@ -6,6 +6,17 @@
 **ランキングではない。** 並びは 20 日平均売買代金の降順＝**流動性順であって優劣ではない**
 （`docs/PATTERN.md` §6.6。「上がりやすい順」に並べる根拠は得られていない）。
 
+## 朝の戦略（別の機能。2026-12-11 追加）
+
+パターン検出とは別に、AI（Claude）が毎朝の戦略を作って LINE に送る機能を、別のワークフロー
+`strategy.yml` として追加する（2026-12-11 に設計責任者の指示）。仕様と実装タスクは
+`docs/STRATEGY.md`。この機能の正の情報源は `docs/STRATEGY.md` §0.1 の順で、下の一覧とは別に扱う。
+
+- パターン側の記録、`data.yml` の Notify ステップ、LINE 経路（`worker.js`・`wrangler.toml`・
+  Secrets 名）には触れない。LINE へは `notify/line_send.py` の `push_text` を変更せずに呼ぶ
+- `prompts/` の文面はコードで書き換えない（差し込みを埋めるだけ）
+- 書き込むのは `data/strategy/`（DRYRUN は `data-dryrun/strategy/`）だけ
+
 ## 正の情報源（この順で優先）
 
 **19 条件のスクリーナーは 2026-09-08 に撤去した**（`docs/SCREENER_CLOSING.md`）。
@@ -101,6 +112,8 @@
                  pattern_strata.py（§13 の記述統計）
                  account_replay.py  account_sim.py（口座の検証。PREREGISTRATION_ACCOUNT.md）
     render/      context.py  template.html  render.py
+    strategy/    inputs.py  runner.py  validate.py  stockdata.py  check.py  judge.py  message.py  flow.py
+                 （朝の戦略。docs/STRATEGY.md）
   tests/
   docs/
   data/  (reference/ daily/ universe/ をコミット、store/ は除外)

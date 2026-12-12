@@ -1,0 +1,23 @@
+{
+ "0000": {
+  "code": "0000",
+  "name": "（例）銘柄名",
+  "sector33": "機械",
+  "as_of": "__ASOF__",
+  "close": 2530.0,
+  "ma5": 2480.0,
+  "ma25": 2390.0,
+  "ma75": 2300.0,
+  "rsi14": 61.2,
+  "atr14": 95.0,
+  "high20": 2900.0,
+  "low20": 2310.0,
+  "ytd_high": 3150.0,
+  "turnover_prev": 1300000000.0,
+  "turnover_avg20": 1250000000.0,
+  "rs20": 4.1,
+  "all_time_high": 3150.0,
+  "next_earnings_date": null,
+  "tick_size": 1.0
+ }
+}

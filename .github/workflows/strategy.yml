@@ -1,0 +1,157 @@
+name: strategy-morning
+
+# Morning strategy by AI (docs/STRATEGY.md). Separate from data-daily (18:13 JST)
+# and the pattern delivery: writes only data/strategy/ and sends one more LINE
+# text through the unchanged route (notify/line_send.push_text).
+#
+# Two jobs on purpose (docs/STRATEGY.md §10, D-S3):
+#   research  runs Claude (WebSearch/WebFetch only). Read-only token, no LINE secrets.
+#   publish   no Claude. Writes the eval log, sends LINE, commits.
+
+on:
+  schedule:
+    - cron: "37 21 * * 0-4"   # 06:37 JST Mon-Fri (odd minute to avoid the :00 rush)
+  workflow_dispatch:
+    inputs:
+      dryrun:
+        description: "1 = do not call Claude (fixtures), write to data-dryrun/, do not send or commit"
+        default: "0"
+      judge:
+        description: "daily | off"
+        default: "daily"
+      force:
+        description: "1 = run even on a TSE holiday"
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: strategy
+  cancel-in-progress: false
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    outputs:
+      skipped: ${{ steps.run.outputs.skipped }}
+      target: ${{ steps.run.outputs.target }}
+      outdir: ${{ steps.run.outputs.outdir }}
+      started: ${{ steps.run.outputs.started }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e .
+
+      - uses: actions/setup-node@v4
+        if: github.event.inputs.dryrun != '1'
+        with:
+          node-version: "22"
+
+      - name: Install Claude Code
+        if: github.event.inputs.dryrun != '1'
+        run: npm install -g @anthropic-ai/claude-code@2
+
+      # Price store written by data-daily. Read only: this workflow never saves the cache.
+      - name: Restore store (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: data/store
+          key: store-v2-${{ github.run_id }}
+          restore-keys: |
+            store-v2-
+
+      - name: Tests (strategy)
+        run: python -m unittest discover -s tests -t . -p "test_strategy_*.py"
+
+      - name: Run
+        id: run
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          STRATEGY_DRYRUN: ${{ github.event.inputs.dryrun || '0' }}
+          STRATEGY_JUDGE: ${{ github.event.inputs.judge || 'daily' }}
+          STRATEGY_FORCE: ${{ github.event.inputs.force || '0' }}
+          STRATEGY_MODEL_S1: ${{ vars.STRATEGY_MODEL_S1 }}
+          STRATEGY_MODEL_S2: ${{ vars.STRATEGY_MODEL_S2 }}
+          STRATEGY_MODEL_S3: ${{ vars.STRATEGY_MODEL_S3 }}
+          STRATEGY_MODEL_JUDGE: ${{ vars.STRATEGY_MODEL_JUDGE }}
+          STRATEGY_BUDGET: ${{ vars.STRATEGY_BUDGET }}
+        run: python -m stockbot.cli strategy-run
+
+      - name: Upload outputs
+        if: always() && steps.run.outputs.outdir != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: strategy-${{ github.run_id }}
+          path: ${{ steps.run.outputs.outdir }}
+          if-no-files-found: ignore
+          overwrite: true   # a re-run of the research job replaces it
+
+  publish:
+    needs: research
+    if: always() && needs.research.outputs.skipped != '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e .
+
+      - name: Download outputs
+        if: needs.research.outputs.outdir != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: strategy-${{ github.run_id }}
+          path: ${{ needs.research.outputs.outdir }}
+
+      # Eval log and LINE (docs/STRATEGY.md §7, §8). Sent even with zero picks or after
+      # a failure, so that silence never means "broken". A LINE failure turns the job red
+      # and the commit below still runs.
+      - name: Publish
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          WORKER_AUTH_TOKEN: ${{ secrets.WORKER_AUTH_TOKEN }}
+          STRATEGY_DRYRUN: ${{ github.event.inputs.dryrun || '0' }}
+          STRATEGY_TARGET_DATE: ${{ needs.research.outputs.target }}
+          STRATEGY_RESEARCH_RESULT: ${{ needs.research.result }}
+          STRATEGY_RUN_STARTED: ${{ needs.research.outputs.started }}
+        run: python -m stockbot.cli strategy-publish
+
+      - name: Commit
+        if: always() && github.event.inputs.dryrun != '1'
+        env:
+          TARGET: ${{ needs.research.outputs.target }}
+        run: |
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          git add data/strategy
+          git diff --cached --quiet || git commit -m "strategy: ${TARGET:-unknown}"
+          if ! git push; then
+            git pull --rebase && git push
+          fi

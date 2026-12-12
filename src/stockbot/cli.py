@@ -1555,7 +1555,8 @@ def main(argv: list[str] | None = None) -> int:
                                        "pattern-replay", "pattern-report", "pattern-exit",
                                        "pattern-stop", "pattern-target",
                                        "pattern-strata", "pattern-early",
-                                       "refetch-tickers", "account-replay"])
+                                       "refetch-tickers", "account-replay",
+                                       "strategy-run", "strategy-publish"])
     ap.add_argument("--window", choices=list(PATTERN_WINDOWS), default="search",
                     help="バックテストの窓（docs/BACKTEST.md §1）")
     ap.add_argument("--tickers", default="",
@@ -1613,6 +1614,16 @@ def main(argv: list[str] | None = None) -> int:
             step_pattern_early(cfg, args.window, args.include_holdout, log)
         elif args.command == "account-replay":
             step_account_replay(cfg, args.start, args.end, args.max_minutes, log)
+        elif args.command == "strategy-run":
+            # Morning strategy research job (docs/STRATEGY.md §1, §10). No pattern files touched.
+            from .strategy import flow as strategy_flow
+
+            return strategy_flow.run_from_env(log)
+        elif args.command == "strategy-publish":
+            # Morning strategy publish job: eval log and LINE (docs/STRATEGY.md §8, §10).
+            from .strategy import flow as strategy_flow
+
+            return strategy_flow.publish_from_env(log)
         elif args.command == "resolve":
             step_resolve(cfg, log)
         elif args.command == "notify":
