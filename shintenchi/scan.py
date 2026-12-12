@@ -27,13 +27,13 @@ STAGE_POINTS = {"上昇初期": 25, "上昇中": 15, "底練り": 10, "もみ合
 LEVEL_PRIORITY = (
     "long_high", "retest", "saucer", "base", "asc_triangle_w",
     "inv_hs", "double_bottom", "g1", "asc_triangle_up", "triangle_up", "falling_wedge_up",
-    "tl_break", "bb_squeeze", "tl", "g2", "g3", "g3_50", "gap_white", "dormant", "obv_bb",
+    "tl_break", "bb_squeeze", "half", "tl", "g2", "g3", "g3_50", "gap_white", "dormant", "obv_bb",
 )
 
 DAILY_POINTS = {
     "inv_hs": 25, "double_bottom": 25, "g1": 25,
     "asc_triangle_up": 20, "triangle_up": 20, "falling_wedge_up": 20,
-    "tl_break": 20, "bb_squeeze": 20, "tl": 20, "dormant": 20,
+    "tl_break": 20, "bb_squeeze": 20, "tl": 20, "dormant": 20, "half": 20,
     "gap_white": 15, "obv_bb": 15,
 }
 MA_FAMILY = ("g2", "g3", "g3_50")   # 移動平均線での押し目は、どれが出ても1回分（20点）
@@ -54,6 +54,7 @@ SIGNAL_LABELS = {
     "falling_wedge_up": "下降ウェッジを上放れ",
     "gap_white": "上放れ並び赤",
     "dormant": "枯れ草に火（久しぶりの大商い）",
+    "half": "半値押しで下げ止まり（上げ幅の半分まで押して陽線）",
 }
 
 BOTTOM_LABELS = {
@@ -121,6 +122,8 @@ def _levels(kind: str, sig: dict, d: pd.DataFrame) -> Tuple[float, float, float,
         return sig["gap_top"], c, sig["gap_top"] * 0.98, c + 3.0 * atr
     if kind == "dormant":
         return c * 0.97, c, sig["low5"] * 0.98, above(float(d["High"].iloc[-245:].max()), c + 3.0 * atr)
+    if kind == "half":
+        return max(sig["half"], sig["low"]), c, sig["low"] * 0.98, above(sig["high"], c + 2.0 * atr)
     if kind == "obv_bb":
         return min(c, sig["bb_low"]), c, lo10 * 0.98, above(m25, c + 2.0 * atr)
     return c, c, c * 0.95, c * 1.05
@@ -161,6 +164,9 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
     dm = dl.dormant_ignition(d)
     if dm:
         signals["dormant"] = dm
+    hr = dl.half_retrace(d)
+    if hr:
+        signals["half"] = hr
     signals.update(dl.candle_buys(d))
     signals.update(dl.formation_buys(d, f))
     acc = dl.accumulation(d)
@@ -171,6 +177,7 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
     rec = {
         "ticker": ticker, "name": name, "sector": sector, "price": c, "stage": stage,
         "dangers": dangers, "candidate": None, "bottom": None,
+        "signal_keys": list(signals) + list(weekly_bottoms) + list(bottoms),   # ログ用（出た数を数える）
     }
 
     # 買い候補（左側）: 右側の局面と売り抜けの形は除く。
@@ -271,6 +278,8 @@ def screen(daily: Dict[str, Tuple[str, str, pd.DataFrame]],
     bottoms: List[dict] = []
     info: Dict[str, dict] = {}
     errors = 0
+    sig_counts: Dict[str, int] = {}
+    danger_counts: Dict[str, int] = {}
     for ticker, (name, sector, d_raw) in daily.items():
         try:
             rec = evaluate(ticker, name, sector, d_raw, weekly.get(ticker))
@@ -282,6 +291,10 @@ def screen(daily: Dict[str, Tuple[str, str, pd.DataFrame]],
         if rec is None:
             continue
         info[ticker] = {"stage": rec["stage"], "dangers": rec["dangers"]}
+        for k in rec.get("signal_keys", []):
+            sig_counts[k] = sig_counts.get(k, 0) + 1
+        for k in rec["dangers"]:
+            danger_counts[k] = danger_counts.get(k, 0) + 1
         base = {k: rec[k] for k in ("ticker", "name", "sector", "price", "stage")}
         if rec["candidate"] and rec["candidate"]["score"] >= MIN_SCORE:
             cands.append({**base, **rec["candidate"]})
@@ -303,6 +316,8 @@ def screen(daily: Dict[str, Tuple[str, str, pd.DataFrame]],
         "n_daily": len(daily),
         "n_weekly": sum(1 for t in daily if t in weekly),
         "errors": errors,
+        "signal_counts": dict(sorted(sig_counts.items(), key=lambda x: -x[1])),
+        "danger_counts": dict(sorted(danger_counts.items(), key=lambda x: -x[1])),
     }
 
 

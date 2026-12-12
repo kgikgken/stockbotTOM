@@ -11,7 +11,7 @@ X の「新天地(ラプラスの悪魔）」(@KLEn1Af4pHkb02B) が、有料メ�
 1. 相場の一生（買い集め→上昇→売り抜け→下落）のどこにいるかを週足で見る。勝負は左側。
 2. 長い足を見る。何年も抜けなかった高値・レンジを抜けるのは大相場の入口。抜けた高値は次の支え。
    ラウンドボトム＋プラットフォーム、上昇三角形。
-3. トレンドライン・チャネル・移動平均線（25日・50日・75日、グランビル）。
+3. トレンドライン・チャネル・移動平均線（25日・50日・75日、グランビル）。半値押し。
 4. 出来高: 上がる日に増え下がる日に減るのは買い集め。枯れ草に火。出来高のピークは天井になりやすい。
 5. 酒田の足は長い足ほど強い（包み足・はらみ足・宵の明星・かぶせ・毛抜き・三兵・たすき・出会い線）。
 6. 売り抜けの形: 高値圏で好材料なのに陰線、激しい上下動、戻りが高値を抜けない、三尊・2番天井、
@@ -27,7 +27,7 @@ from .breadth import compute as compute_breadth
 from .common import swing_points
 from .daily import (
     MIN_DAYS, SWING_K, accumulation, bb_squeeze_breakout, bottom_signals, danger_signals,
-    daily_frame, dormant_ignition, granville, obv_bollinger, trendlines,
+    daily_frame, dormant_ignition, granville, half_retrace, obv_bollinger, trendlines,
 )
 from .scan import MIN_SCORE, build_message, evaluate, fetch_daily, fetch_weekly, screen, warning_line
 from .weekly import (
@@ -41,7 +41,7 @@ __all__ = [
     "BreadthCollector", "compute_breadth", "fetch_index", "fetch_daily", "fetch_weekly", "screen", "evaluate",
     "build_message", "warning_line", "analyze_weekly", "long_high_breakout", "breakout_retest",
     "base_breakout", "saucer_breakout", "weekly_candles", "daily_frame", "granville", "trendlines",
-    "obv_bollinger", "bb_squeeze_breakout", "accumulation", "dormant_ignition", "bottom_signals",
+    "obv_bollinger", "bb_squeeze_breakout", "accumulation", "dormant_ignition", "half_retrace", "bottom_signals",
     "danger_signals", "swing_points", "MIN_DAYS", "SWING_K", "MIN_SCORE", "MIN_WEEKS",
     "breadth", "candles", "common", "daily", "formations", "scan", "weekly",
 ]

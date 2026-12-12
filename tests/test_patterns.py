@@ -370,3 +370,20 @@ def test_message_is_cut_below_line_limit():
               "breadth": {}, "n_daily": 1}
     text = scan.build_message(result)
     assert len(text) <= 5000 and text.endswith("（長いので以下省略）")
+
+
+def test_half_retrace_bounce():
+    base = 1000 + wiggle(60, 3, seed=5)
+    rise = np.linspace(1000, 1500, 60)          # 50%上げる
+    pull = np.linspace(1500, 1255, 15)          # 上げ幅の半分（1250）近くまで押す
+    c = np.r_[base, rise, pull, [1240, 1300]]   # 最後は陽線で前日の高値を超える
+    opens = np.r_[c[0], c[:-1]]
+    opens[-1] = 1245
+    d = sh.daily_frame(frame(c, opens=opens))
+    hr = sh.half_retrace(d)
+    assert hr and abs(hr["half"] - 1250) < 15
+    # 押しが浅い（3割）ときは出ない
+    c2 = np.r_[base, rise, np.linspace(1500, 1360, 15), [1350, 1400]]
+    opens2 = np.r_[c2[0], c2[:-1]]
+    opens2[-1] = 1345
+    assert sh.half_retrace(sh.daily_frame(frame(c2, opens=opens2))) is None

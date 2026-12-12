@@ -238,6 +238,39 @@ def candle_buys(d: pd.DataFrame) -> Dict[str, dict]:
     return out
 
 
+HALF_MIN_RISE = 0.25         # 半値押し: 押す前に25%以上上げていた
+HALF_BAND = 0.08             # 上げ幅の半分 ±8%（42〜58%押し）で下げ止まった
+
+
+def half_retrace(d: pd.DataFrame) -> Optional[dict]:
+    """半値押し: 大きく上げた後、上げ幅の半分くらいまで押して、陽線で前日の高値を超えた（下げ止まり）。"""
+    o, h, l, c, v = _arr(d)
+    n = len(c)
+    t = n - 1
+    if n < 120:
+        return None
+    ih = int(np.nanargmax(h[-120:])) + n - 120
+    if not 5 <= t - ih <= 60:
+        return None
+    H = float(h[ih])
+    start = max(0, ih - 120)
+    if ih - start < 10:
+        return None
+    il = int(np.nanargmin(l[start:ih])) + start
+    L0 = float(l[il])
+    rise = H - L0
+    if not (L0 > 0 and rise / L0 >= HALF_MIN_RISE):
+        return None
+    ip = int(np.nanargmin(l[ih + 1:])) + ih + 1
+    Lp = float(l[ip])
+    half = H - 0.5 * rise
+    if not (half - HALF_BAND * rise <= Lp <= half + HALF_BAND * rise):
+        return None
+    if t - ip > 5 or not (c[t] > o[t] and c[t] > h[t - 1]):
+        return None
+    return {"half": half, "low": Lp, "high": H, "start": L0}
+
+
 def formation_buys(d: pd.DataFrame, f: Dict[str, dict]) -> Dict[str, dict]:
     """形から出る買い: 逆三尊・2番底のネックライン上抜け、三角保ち合い・下降ウェッジの上放れ、上昇三角形。"""
     out: Dict[str, dict] = {}

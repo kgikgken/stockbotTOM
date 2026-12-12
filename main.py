@@ -1140,6 +1140,9 @@ def run_shintenchi(extras: dict) -> tuple[dict | None, str]:
             f"shintenchi: 判定 {len(result['info'])} 銘柄 / 買い候補 {result['n_candidates']} / "
             f"底打ち {len(result['bottoms'])} / 局面 {result['stages']} / エラー {result['errors']}"
         )
+        # しきい値の見直し用: 各サイン・警告が何銘柄に出たか（候補に残ったかどうかは問わない）
+        print(f"shintenchi: サインの数 {result.get('signal_counts', {})}")
+        print(f"shintenchi: 警告の数 {result.get('danger_counts', {})}")
         if breadth.get("ok"):
             print(
                 "shintenchi: 地合い 騰落レシオ {ad_ratio25:.0f} 新高値 {new_highs} 新安値 {new_lows} "
