@@ -3,13 +3,13 @@
 - ヒンデンブルグ・オーメン（本人いわく「歩くヒンデンブルグオーメン」）: 相場全体が高いところで、
   新高値の銘柄と新安値の銘柄がどちらも多く、2極化しているときに大きな下げが来やすい
 - 騰落レシオ（25日）
-- 年初来（ここでは52週）の新高値と新安値の数。両方が多いときは危ない
-- 225の25日線からの乖離率（上下8%前後で行き過ぎ）
+- 年初来高値と年初来安値の数（1〜3月は前年の1月から数える）。両方が多いときは危ない
+- 225の25日線からの乖離率（上下8%前後で行き過ぎ）と、52週高値からの下落率（−10%は分かれ目）
 - 恐怖指数 VIX（極端な相場で道しるべになる）
 - 市場全体の売買代金
 
 日経平均と VIX、TOPIX の代わりの ETF（1306）は yfinance で取る。騰落と売買代金はこのボットが
-毎日取っている全銘柄（4か月分）から、新高値・新安値は流動性を満たす銘柄の1年分の日足から数える
+毎日取っている全銘柄（4か月分）から、年初来高値・安値は流動性を満たす銘柄の2年分の日足から数える
 （取引所の公式の数字とは少しずれる）。
 """
 from __future__ import annotations
@@ -22,7 +22,8 @@ import pandas as pd
 from .common import _col
 
 HO_SHARE = 0.022        # ヒンデンブルグ: 新高値・新安値がどちらも銘柄数の2.2%以上
-NH_LOOKBACK = 200       # 新高値・新安値を見る日数（1年分取れない銘柄もあるので200日）
+NH_MIN_DAYS = 20        # 年初来の判定に最低限ほしい本数
+DRAWDOWN_ALERT = -0.10  # 日経平均の52週高値からの下落率: −10%は調整かトレンド転換かの分かれ目（M7）
 KEEP_DAYS = 90          # 騰落を数えるために残す日数
 
 
@@ -73,10 +74,15 @@ class BreadthCollector:
         self._highs_lows(ticker, h, l, idx)
 
     def _highs_lows(self, ticker: str, h: pd.Series, l: pd.Series, idx: pd.DatetimeIndex) -> None:
-        if len(h) < NH_LOOKBACK:
+        """年初来高値・安値（M2）。年初来の起点からのデータがない銘柄（上場が新しい等）は数えない。"""
+        start = ytd_start(idx[-1])
+        if idx[0] > start + pd.Timedelta(days=10):
             return
-        hh = h.iloc[-NH_LOOKBACK:]
-        ll = l.iloc[-NH_LOOKBACK:]
+        mask = idx >= start
+        hh = h[mask]
+        ll = l[mask]
+        if len(hh) < NH_MIN_DAYS:
+            return
         self.hl_seen[ticker] = idx[-1]
         self.nh.pop(ticker, None)
         self.nl.pop(ticker, None)
@@ -84,6 +90,12 @@ class BreadthCollector:
             self.nh[ticker] = idx[-1]
         if ll.iloc[-1] <= ll.iloc[:-1].min():
             self.nl[ticker] = idx[-1]
+
+
+def ytd_start(last: pd.Timestamp) -> pd.Timestamp:
+    """年初来の起点。日本の数え方で、1〜3月は前年の1月から、4月以降はその年の1月から（M2）。"""
+    year = last.year - 1 if last.month <= 3 else last.year
+    return pd.Timestamp(year=year, month=1, day=1)
 
 
 def _ema(x: pd.Series, span: int) -> pd.Series:
@@ -130,9 +142,11 @@ def compute(col: BreadthCollector, fetch: Optional[Callable[[str], Optional[pd.D
     if fetch is not None:
         n225, topix, vix = fetch("^N225"), fetch("1306.T"), fetch("^VIX")
     out["n225_dev25"] = float("nan")
+    out["n225_drawdown"] = float("nan")
     if n225 is not None and len(n225) >= 26:
         c = _col(n225, "Close").dropna()
         out["n225_dev25"] = float(c.iloc[-1] / c.iloc[-25:].mean() - 1.0)
+        out["n225_drawdown"] = float(c.iloc[-1] / c.iloc[-245:].max() - 1.0)
     topix_up = None
     if topix is not None and len(topix) >= 51:
         c = _col(topix, "Close").dropna()
@@ -155,18 +169,22 @@ def lines(b: dict) -> List[str]:
     ad_note = "（過熱）" if ad >= 120 else "（売られすぎ）" if ad <= 70 else ""
     out.append(f"騰落レシオ(25日) {ad:.0f}{ad_note}")
     if b.get("hl_issues", 0) >= 100:
-        out.append(f"新高値{b['new_highs']}・新安値{b['new_lows']}（{b['hl_issues']}銘柄の200日）")
+        out.append(f"年初来高値{b['new_highs']}・年初来安値{b['new_lows']}（{b['hl_issues']}銘柄）")
     if b["hindenburg"]:
         out.append("⚠ ヒンデンブルグ・オーメン点灯（高値圏で2極化。大きな下げに注意）")
     elif b.get("hl_issues", 0) >= 100:
         out.append("ヒンデンブルグ・オーメン: 点灯なし")
     else:
-        out.append("ヒンデンブルグ・オーメン: 今日は判定できず（1年分の日足が足りない）")
+        out.append("ヒンデンブルグ・オーメン: 今日は判定できず（年初来の日足が足りない）")
     parts: List[str] = []
     dev = b["n225_dev25"]
     if np.isfinite(dev):
         note = "（上に行き過ぎ）" if dev >= 0.08 else "（下に行き過ぎ）" if dev <= -0.08 else ""
         parts.append(f"225の25日線乖離 {dev * 100:+.1f}%{note}")
+    dd = b.get("n225_drawdown", float("nan"))
+    if np.isfinite(dd):
+        note = "（調整かトレンド転換かの分かれ目）" if dd <= DRAWDOWN_ALERT else ""
+        parts.append(f"52週高値から{dd * 100:+.1f}%{note}")
     vix = b["vix"]
     if np.isfinite(vix):
         note = "（恐怖が極端）" if vix >= 30 else ""

@@ -25,17 +25,20 @@ STAGE_POINTS = {"上昇初期": 25, "上昇中": 15, "底練り": 10, "もみ合
 
 # 同じ銘柄に複数のサインが出たとき、買い目安などはこの順で先のサインのものを使う
 LEVEL_PRIORITY = (
-    "long_high", "retest", "saucer", "base", "asc_triangle_w",
+    "long_high", "retest", "saucer", "base", "asc_triangle_w", "asc_support_w", "tl_w",
     "inv_hs", "double_bottom", "g1", "asc_triangle_up", "triangle_up", "falling_wedge_up",
-    "tl_break", "bb_squeeze", "half", "tl", "g2", "g3", "g3_50", "gap_white", "dormant", "obv_bb",
+    "tl_break", "bb_squeeze", "asc_triangle_support", "half", "tl", "g2", "g3", "g3_50",
+    "gap_white", "dormant", "obv_bb",
 )
 
 DAILY_POINTS = {
     "inv_hs": 25, "double_bottom": 25, "g1": 25,
     "asc_triangle_up": 20, "triangle_up": 20, "falling_wedge_up": 20,
     "tl_break": 20, "bb_squeeze": 20, "tl": 20, "dormant": 20, "half": 20,
-    "gap_white": 15, "obv_bb": 15,
+    "gap_white": 15, "obv_bb": 15, "asc_triangle_support": 15,
 }
+WEEKLY_POINTS = {"asc_support_w": 20, "tl_w": 20}   # B5(b)・B6 の週足
+MONTHLY_BOTTOM_BONUS = 5     # B12: 月足の底の足はさらに加点
 MA_FAMILY = ("g2", "g3", "g3_50")   # 移動平均線での押し目は、どれが出ても1回分（20点）
 
 SIGNAL_LABELS = {
@@ -55,6 +58,9 @@ SIGNAL_LABELS = {
     "gap_white": "上放れ並び赤",
     "dormant": "枯れ草に火（久しぶりの大商い）",
     "half": "半値押しで下げ止まり（上げ幅の半分まで押して陽線）",
+    "asc_triangle_support": "上昇三角形の下辺で押し目",
+    "asc_support_w": "週足の上昇三角形の下辺で押し目",
+    "tl_w": "週足の上昇トレンドラインで反発",
 }
 
 BOTTOM_LABELS = {
@@ -122,6 +128,12 @@ def _levels(kind: str, sig: dict, d: pd.DataFrame) -> Tuple[float, float, float,
         return sig["gap_top"], c, sig["gap_top"] * 0.98, c + 3.0 * atr
     if kind == "dormant":
         return c * 0.97, c, sig["low5"] * 0.98, above(float(d["High"].iloc[-245:].max()), c + 3.0 * atr)
+    if kind in ("asc_triangle_support", "asc_support_w"):
+        line = sig["line"]
+        return line, line * 1.02, min(sig["low"], line) * 0.97, above(sig["top"], c + 2.0 * atr)
+    if kind == "tl_w":
+        line = sig["line"]
+        return line, line * 1.03, line * 0.95, above(float(d["High"].iloc[-120:].max()), c + 3.0 * atr)
     if kind == "half":
         return max(sig["half"], sig["low"]), c, sig["low"] * 0.98, above(sig["high"], c + 2.0 * atr)
     if kind == "obv_bb":
@@ -130,8 +142,9 @@ def _levels(kind: str, sig: dict, d: pd.DataFrame) -> Tuple[float, float, float,
 
 
 def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
-             w_raw: Optional[pd.DataFrame]) -> Optional[dict]:
-    """1銘柄を判定する。買い候補・底打ち候補・危険サインの情報を返す。"""
+             w_raw: Optional[pd.DataFrame], m_raw: Optional[pd.DataFrame] = None,
+             today: Optional[pd.Timestamp] = None) -> Optional[dict]:
+    """1銘柄を判定する。買い候補・底打ち候補・危険サインの情報を返す。m_raw は月足（あれば）。"""
     d = dl.daily_frame(d_raw)
     if d is None:
         return None
@@ -139,7 +152,7 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
     rng60 = float(d["High"].iloc[-60:].max() / d["Low"].iloc[-60:].min() - 1.0)
     if rng60 < DEAD_RANGE and _f(d["atr20_pct"].iloc[-1]) < DEAD_ATR:
         return None
-    w = wk.analyze_weekly(w_raw)
+    w = wk.analyze_weekly(w_raw, m_raw, today)
     stage = w["stage"]
 
     f = dl.formations(d)
@@ -153,6 +166,10 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
     if w.get("asc_triangle"):
         signals["asc_triangle_w"] = {**w["asc_triangle"], "level": w["asc_triangle"]["line"],
                                      "base_low": w["asc_triangle"]["low"]}
+    if w.get("asc_support"):
+        signals["asc_support_w"] = w["asc_support"]
+    if w.get("trendline"):
+        signals["tl_w"] = w["trendline"]
     signals.update(dl.granville(d))
     signals.update({k: v for k, v in tl.items() if k in ("tl", "tl_break")})
     ob = dl.obv_bollinger(d)
@@ -199,13 +216,16 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
                 labels.append(f"{held}抜けなかった高値を突破（約{lh['years']:.0f}年ぶりの高値）")
             else:
                 labels.append(f"{held}抜けなかった高値を突破")
+            if lh.get("higher_lows"):
+                score += 5
+                notes.append("長い目で下値が切り上がっている")
         rt = signals.get("retest")
         if rt:
             score += 25 + min(15, int(round(rt["level_months"] / 12 * 6)))
             labels.append(f"{rt['weeks_ago']}週前に抜けた高値まで押して支え（抵抗線が支持線に）")
         sc = signals.get("saucer")
         if sc:
-            score += 30 + (10 if sc.get("platform") else 0)
+            score += 30 + (10 if sc.get("platform") else 0) + min(10, int(round(sc["weeks"] / 52 * 5)))
             labels.append("ラウンドボトム＋プラットフォームを上放れ" if sc.get("platform") else "ラウンドボトムの縁を上放れ")
         bs = signals.get("base")
         if bs:
@@ -214,6 +234,10 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
         if "asc_triangle_w" in signals:
             score += 25
             labels.append("週足の上昇三角形を上放れ")
+        for key, pts in WEEKLY_POINTS.items():
+            if key in signals:
+                score += pts
+                labels.append(SIGNAL_LABELS[key])
         vol_notes = [s for s in (lh, sc, bs) if s and s.get("vol_ok")]
         if vol_notes:
             score += 10
@@ -227,7 +251,7 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
             score += 20
             labels.extend(SIGNAL_LABELS[k] for k in ma_hits)
         if weekly_bottoms:
-            score += 15
+            score += 15 + (MONTHLY_BOTTOM_BONUS if w.get("monthly_bottoms") else 0)
             labels.extend(weekly_bottoms)
         if acc["ok"]:
             score += 10
@@ -241,7 +265,7 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
             kind = kinds[0]
             buy_lo, buy_hi, sl, tp = _levels(kind, signals[kind], d)
         else:   # 週足の底の足だけ
-            buy_lo, buy_hi, sl, tp = c * 0.98, c, float(d["Low"].iloc[-20:].min()) * 0.98, float(d["ma75"].iloc[-1])
+            buy_lo, buy_hi, sl, tp = c * 0.98, c, float(d["Low"].iloc[-20:].min()) * 0.98, float(d["ma50"].iloc[-1])
         entry = (buy_lo + buy_hi) / 2.0
         r = rr(entry, tp, sl)
         if r >= 1.5:
@@ -272,8 +296,11 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
 def screen(daily: Dict[str, Tuple[str, str, pd.DataFrame]],
            weekly: Dict[str, pd.DataFrame],
            breadth: Optional[dict] = None,
-           log: Callable[[str], None] = print) -> dict:
-    """daily: {ticker: (name, sector, 日足)}、weekly: {ticker: 週足}、breadth: 地合いの数字。"""
+           log: Callable[[str], None] = print,
+           monthly: Optional[Dict[str, pd.DataFrame]] = None,
+           today: Optional[pd.Timestamp] = None) -> dict:
+    """daily: {ticker: (name, sector, 日足)}、weekly: {ticker: 週足}、breadth: 地合いの数字、monthly: {ticker: 月足}。"""
+    monthly = monthly or {}
     cands: List[dict] = []
     bottoms: List[dict] = []
     info: Dict[str, dict] = {}
@@ -282,7 +309,7 @@ def screen(daily: Dict[str, Tuple[str, str, pd.DataFrame]],
     danger_counts: Dict[str, int] = {}
     for ticker, (name, sector, d_raw) in daily.items():
         try:
-            rec = evaluate(ticker, name, sector, d_raw, weekly.get(ticker))
+            rec = evaluate(ticker, name, sector, d_raw, weekly.get(ticker), monthly.get(ticker), today)
         except Exception as e:  # 1銘柄の失敗で全体を止めない
             errors += 1
             if errors <= 3:
@@ -315,6 +342,7 @@ def screen(daily: Dict[str, Tuple[str, str, pd.DataFrame]],
         "weekly_ok": len(weekly) > 0,
         "n_daily": len(daily),
         "n_weekly": sum(1 for t in daily if t in weekly),
+        "n_monthly": sum(1 for t in daily if t in monthly),
         "errors": errors,
         "signal_counts": dict(sorted(sig_counts.items(), key=lambda x: -x[1])),
         "danger_counts": dict(sorted(danger_counts.items(), key=lambda x: -x[1])),
@@ -460,8 +488,16 @@ def fetch_weekly(tickers: List[str], period: str = "10y", chunk: int = 100,
     return _fetch_batch(tickers, period, "1wk", wk.MIN_WEEKS, "週足", chunk, pause, log, downloader)
 
 
-def fetch_daily(tickers: List[str], period: str = "1y", chunk: int = 100,
+def fetch_daily(tickers: List[str], period: str = "2y", chunk: int = 100,
                 pause: float = 1.0, log: Callable[[str], None] = print,
                 downloader: Optional[Callable[..., pd.DataFrame]] = None) -> Dict[str, pd.DataFrame]:
-    """日足（既定1年）。日報の銘柄ループは4か月分なので、52週高値・75日線・新高値の数に使う分を別に取る。"""
-    return _fetch_batch(tickers, period, "1d", dl.MIN_DAYS, "日足1年", chunk, pause, log, downloader)
+    """日足（既定2年。C2）。日報の銘柄ループは4か月分なので、52週高値や年初来高値の数に使う分を別に取る。
+    年初来は1〜3月だと前年の1月から数えるので、1年では足りない。"""
+    return _fetch_batch(tickers, period, "1d", dl.MIN_DAYS, "日足2年", chunk, pause, log, downloader)
+
+
+def fetch_monthly(tickers: List[str], period: str = "10y", chunk: int = 100,
+                  pause: float = 1.0, log: Callable[[str], None] = print,
+                  downloader: Optional[Callable[..., pd.DataFrame]] = None) -> Dict[str, pd.DataFrame]:
+    """月足（既定10年。C2）。月足の天井・底の足に使う。今月の途中の足は判定のときに外す。"""
+    return _fetch_batch(tickers, period, "1mo", wk.MIN_MONTHS, "月足", chunk, pause, log, downloader)

@@ -1123,19 +1123,26 @@ def run_shintenchi(extras: dict) -> tuple[dict | None, str]:
     try:
         liquid = extras.get("liquid", {})
         tickers = list(liquid.keys())
-        # 日報の銘柄ループは4か月分だけなので、52週高値や75日線に使う1年分の日足は別にまとめて取る
-        daily_1y = shintenchi.fetch_daily(tickers)
-        daily = {t: (name, sector, daily_1y.get(t, df)) for t, (name, sector, df) in liquid.items()}
+        # 日報の銘柄ループは4か月分だけなので、52週高値や年初来高値に使う2年分の日足は別にまとめて取る
+        daily_long = shintenchi.fetch_daily(tickers)
+        daily = {t: (name, sector, daily_long.get(t, df)) for t, (name, sector, df) in liquid.items()}
         breadth = {}
         try:
             collector = extras["breadth"]
-            for t, df in daily_1y.items():
+            for t, df in daily_long.items():
                 collector.add_long(t, df)
             breadth = shintenchi.compute_breadth(collector, shintenchi.fetch_index)
         except Exception:
             traceback.print_exc()
         weekly = shintenchi.fetch_weekly(tickers)
-        result = shintenchi.screen(daily, weekly, breadth)
+        try:
+            monthly = shintenchi.fetch_monthly(tickers)
+        except Exception:
+            traceback.print_exc()
+            monthly = {}
+        # 月足は「今月」（日本時間）より前の締まった月だけで判定する
+        today = pd.Timestamp(jst_now().date())
+        result = shintenchi.screen(daily, weekly, breadth, monthly=monthly, today=today)
         print(
             f"shintenchi: 判定 {len(result['info'])} 銘柄 / 買い候補 {result['n_candidates']} / "
             f"底打ち {len(result['bottoms'])} / 局面 {result['stages']} / エラー {result['errors']}"
@@ -1145,7 +1152,7 @@ def run_shintenchi(extras: dict) -> tuple[dict | None, str]:
         print(f"shintenchi: 警告の数 {result.get('danger_counts', {})}")
         if breadth.get("ok"):
             print(
-                "shintenchi: 地合い 騰落レシオ {ad_ratio25:.0f} 新高値 {new_highs} 新安値 {new_lows} "
+                "shintenchi: 地合い 騰落レシオ {ad_ratio25:.0f} 年初来高値 {new_highs} 年初来安値 {new_lows} "
                 "（{hl_issues}銘柄中） マクレラン {mcclellan:.0f} ヒンデンブルグ {hindenburg} "
                 "騰落の銘柄数 {issues}".format(**breadth)
             )

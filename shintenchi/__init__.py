@@ -18,8 +18,9 @@ X の「新天地(ラプラスの悪魔）」(@KLEn1Af4pHkb02B) が、有料メ�
    一文新値、ウェッジ、ブロードニング、放物線、急騰中の窓開け寄り。
 7. 地合い: ヒンデンブルグ・オーメン、騰落レシオ、新高値と新安値、225の25日線乖離率、VIX、売買代金。
 
-main.py からは BreadthCollector・compute_breadth・fetch_index・fetch_daily・fetch_weekly・screen・
-build_message・warning_line を使う。ネットワークを使うのは fetch_daily・fetch_weekly・fetch_index だけ。
+main.py からは BreadthCollector・compute_breadth・fetch_index・fetch_daily・fetch_weekly・fetch_monthly・
+screen・build_message・warning_line を使う。ネットワークを使うのは fetch_daily・fetch_weekly・fetch_monthly・
+fetch_index だけ。決まりの正本は文書「新天地流の手法と再現チェック」の指示書（番号 C・L・B・P・S・M）。
 """
 from . import breadth, candles, common, daily, formations, scan, weekly
 from .breadth import BreadthCollector, fetch_index
@@ -29,19 +30,19 @@ from .daily import (
     MIN_DAYS, SWING_K, accumulation, bb_squeeze_breakout, bottom_signals, danger_signals,
     daily_frame, dormant_ignition, granville, half_retrace, obv_bollinger, trendlines,
 )
-from .scan import MIN_SCORE, build_message, evaluate, fetch_daily, fetch_weekly, screen, warning_line
+from .scan import MIN_SCORE, build_message, evaluate, fetch_daily, fetch_monthly, fetch_weekly, screen, warning_line
 from .weekly import (
-    MIN_WEEKS, analyze_weekly, base_breakout, breakout_retest, long_high_breakout,
-    saucer_breakout, weekly_candles,
+    MIN_MONTHS, MIN_WEEKS, analyze_weekly, base_breakout, breakout_retest, long_high_breakout,
+    monthly_candles, round_top, saucer_breakout, to_monthly_closed, trendline_w, weekly_candles,
 )
 
 _daily_frame = daily_frame   # 旧名
 
 __all__ = [
-    "BreadthCollector", "compute_breadth", "fetch_index", "fetch_daily", "fetch_weekly", "screen", "evaluate",
+    "BreadthCollector", "compute_breadth", "fetch_index", "fetch_daily", "fetch_monthly", "fetch_weekly", "screen", "evaluate",
     "build_message", "warning_line", "analyze_weekly", "long_high_breakout", "breakout_retest",
-    "base_breakout", "saucer_breakout", "weekly_candles", "daily_frame", "granville", "trendlines",
+    "base_breakout", "saucer_breakout", "weekly_candles", "monthly_candles", "round_top", "trendline_w", "to_monthly_closed", "daily_frame", "granville", "trendlines",
     "obv_bollinger", "bb_squeeze_breakout", "accumulation", "dormant_ignition", "half_retrace", "bottom_signals",
-    "danger_signals", "swing_points", "MIN_DAYS", "SWING_K", "MIN_SCORE", "MIN_WEEKS",
+    "danger_signals", "swing_points", "MIN_DAYS", "SWING_K", "MIN_SCORE", "MIN_WEEKS", "MIN_MONTHS",
     "breadth", "candles", "common", "daily", "formations", "scan", "weekly",
 ]

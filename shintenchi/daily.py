@@ -35,6 +35,12 @@ DORMANT = 0.6                # 枯れ草: 60日の出来高平均が1年の平�
 IGNITE = 4.0                 # 火がつく: その日の出来高が60日平均の4倍以上
 PARABOLA_20D = 0.40          # 放物線: 20日で+40%以上、しかも加速
 CRASH_DAY = -0.05            # 急落した日: 1日で−5%以下
+OVERLAP_DAYS = 10            # 売りのサインの重なりを見る日数（S13）
+OBV_DIV = 0.10               # OBV が60日の最高から値幅の10%以上下（S12）
+PULLBACK_RISE = 0.40         # 上昇の中でいちばん大きな下げ: 120日の安値から40%以上上げたあと（S9）
+PULLBACK_MIN_PRIOR = 0.03    # 同: 数える押しは3%以上
+PULLBACK_RATIO = 1.2         # 同: それまでの最大の押しの1.2倍以上
+PULLBACK_MIN_NOW = 0.08      # 同: しかも8%以上
 
 
 def daily_frame(d_raw: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
@@ -42,9 +48,9 @@ def daily_frame(d_raw: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
     if d is None or len(d) < MIN_DAYS:
         return None
     c, h, l, v = d["Close"], d["High"], d["Low"], d["Volume"]
+    d["ma5"] = sma(c, 5)      # 本人のチャートの表示: 5・25・50日線（C3）
     d["ma25"] = sma(c, 25)
     d["ma50"] = sma(c, 50)
-    d["ma75"] = sma(c, 75)
     std = c.rolling(BB_DAYS, min_periods=BB_DAYS).std(ddof=0)
     d["bb_low"] = d["ma25"] - 2.0 * std
     d["bb_up"] = d["ma25"] + 2.0 * std
@@ -68,23 +74,22 @@ def _arr(d: pd.DataFrame):
 # ==========================================
 
 def granville(d: pd.DataFrame) -> Dict[str, dict]:
-    """グランビルの買い①（75日線）と②③（25日線）、50日線でのリバウンド。"""
+    """グランビルの買い（B7）。①は50日線、②③は25日線、50日線でのリバウンドも③と同じ扱い。"""
     out: Dict[str, dict] = {}
     c = d["Close"].to_numpy(float)
     lo = d["Low"].to_numpy(float)
     m25 = d["ma25"].to_numpy(float)
     m50 = d["ma50"].to_numpy(float)
-    m75 = d["ma75"].to_numpy(float)
     n = len(d)
     k = GRANVILLE_SLOPE_DAYS
 
-    # ① 下げていた75日線が横ばい・上向きに変わり、株価が上に抜けた（ここ5日以内）
-    if n >= 75 + 41 and _ok(m75[-1], m75[-6], m75[-21], m75[-41]):
-        was_falling = m75[-21] < m75[-41]
-        now_flat_up = m75[-1] >= m75[-6] * 0.999
-        crossed = c[-1] > m75[-1] and np.nanmin(c[-6:-1] - m75[-6:-1]) <= 0
+    # ① 下げていた50日線が横ばい・上向きに変わり、株価が上に抜けた（ここ5日以内）
+    if n >= 50 + 41 and _ok(m50[-1], m50[-6], m50[-21], m50[-41]):
+        was_falling = m50[-21] < m50[-41]
+        now_flat_up = m50[-1] >= m50[-6] * 0.999
+        crossed = c[-1] > m50[-1] and np.nanmin(c[-6:-1] - m50[-6:-1]) <= 0
         if was_falling and now_flat_up and crossed:
-            out["g1"] = {"line": float(m75[-1])}
+            out["g1"] = {"line": float(m50[-1])}
 
     def bounce(ma) -> bool:
         return (
@@ -94,7 +99,7 @@ def granville(d: pd.DataFrame) -> Dict[str, dict]:
             and c[-1] <= ma[-1] * (1.0 + G3_MAX_ABOVE)
         )
 
-    if _ok(m25[-1], m25[-1 - k], m75[-1]) and m25[-1] > m25[-1 - k] and c[-1] > m75[-1]:
+    if _ok(m25[-1], m25[-1 - k], m50[-1]) and m25[-1] > m25[-1 - k] and c[-1] > m50[-1]:
         # ② 上向きの25日線を一時割れて、また上に戻した
         if np.nanmin(c[-6:-1] - m25[-6:-1]) < 0 and c[-1] > m25[-1]:
             out["g2"] = {"line": float(m25[-1])}
@@ -274,7 +279,8 @@ def half_retrace(d: pd.DataFrame) -> Optional[dict]:
 def formation_buys(d: pd.DataFrame, f: Dict[str, dict]) -> Dict[str, dict]:
     """形から出る買い: 逆三尊・2番底のネックライン上抜け、三角保ち合い・下降ウェッジの上放れ、上昇三角形。"""
     out: Dict[str, dict] = {}
-    for key in ("inv_hs", "double_bottom", "triangle_up", "falling_wedge_up", "asc_triangle_up"):
+    for key in ("inv_hs", "double_bottom", "triangle_up", "falling_wedge_up", "asc_triangle_up",
+                "asc_triangle_support"):
         if key in f:
             out[key] = f[key]
     return out
@@ -288,7 +294,7 @@ def bottom_signals(d: pd.DataFrame) -> Dict[str, dict]:
     out: Dict[str, dict] = {}
     o, h, lo, c, v = _arr(d)
     m25 = d["ma25"].to_numpy(float)
-    m75 = d["ma75"].to_numpy(float)
+    m50 = d["ma50"].to_numpy(float)
     atr = d["atr20"].to_numpy(float)
     vol20 = d["vol20"].to_numpy(float)
     n = len(d)
@@ -330,8 +336,8 @@ def bottom_signals(d: pd.DataFrame) -> Dict[str, dict]:
 
     # 長く下げてきた銘柄の大陽線
     hi52 = float(np.nanmax(h[-245:]))
-    if t >= 60 and _ok(m75[t], m75[t - 20], atr[t], vol20[t - 1]):
-        long_down = c[t - 1] <= hi52 * 0.75 and m75[t] < m75[t - 20]
+    if t >= 60 and _ok(m50[t], m50[t - 20], atr[t], vol20[t - 1]):
+        long_down = c[t - 1] <= hi52 * 0.75 and m50[t] < m50[t - 20]
         if long_down and c[t] > o[t] and (c[t] - o[t]) >= 2.0 * atr[t] and v[t] >= vol20[t - 1] * 2.0:
             out["big_bull"] = {"low": float(lo[t])}
 
@@ -358,7 +364,6 @@ def danger_signals(d: pd.DataFrame, f: Optional[Dict[str, dict]] = None,
     n = len(d)
     hi52 = float(np.nanmax(h[-245:]))
     t = n - 1
-    unit = atr[t] if np.isfinite(atr[t]) else float("nan")
 
     # 大きく上げた後の高値圏で値動きが荒い（激しい上下動は相場の終わり）
     med = float(np.nanmedian(atrp[-245:]))
@@ -404,34 +409,25 @@ def danger_signals(d: pd.DataFrame, f: Optional[Dict[str, dict]] = None,
             and h[t] >= hi52 * 0.97 and v[t] >= vol20[t - 1] * NEWS_VOL):
         found.append("高値圏で高く始まって陰線（材料出尽くし）")
 
-    # 天井の足（60日高値圏）
+    # 天井の足（S11）と、10日のあいだの重なり（S13）
+    found.extend(_candle_tops(o, h, lo, c, v, vol20, m25, atr, t))
+    seen: List[str] = []
+    for i in range(max(60, t - OVERLAP_DAYS + 1), t + 1):
+        for name in _candle_tops(o, h, lo, c, v, vol20, m25, atr, i):
+            if name not in seen:
+                seen.append(name)
+    if len(seen) >= 2:
+        found.append(f"売りのサインが重なっている（{OVERLAP_DAYS}日で{len(seen)}種類）")
+    # 窓を開けて下落（下離れ）と、下放れ並び黒（S5）
     h60 = float(np.nanmax(h[-60:]))
-    if h[t] >= h60 * 0.98 and _ok(m25[t]) and c[t] >= m25[t] * 1.05 and cd.hanging_man(o, h, lo, c, t):
-        found.append("首つり線")
-    if h[t - 1] >= h60 * 0.98 and cd.bearish_engulfing(o, h, lo, c, t, unit) and abs(c[t] - o[t]) >= c[t] * 0.015:
-        found.append("陰の包み足")
-    if h[t - 1] >= hi52 * 0.97 and cd.bearish_harami(o, h, lo, c, t, unit):
-        found.append("最高値圏のはらみ足")
-    if max(h[t - 1], h[t - 2]) >= hi52 * 0.97 and cd.evening_star(o, h, lo, c, t, unit):
-        found.append("宵の明星")
-    if h[t - 1] >= hi52 * 0.97 and cd.dark_cloud(o, h, lo, c, t, unit):
-        found.append("かぶせ線")
-    if h[t - 1] >= hi52 * 0.97 and cd.bearish_meeting(o, h, lo, c, t, unit):
-        found.append("出会い線（陰）")
-    if h[t - 2] >= h60 * 0.97 and cd.three_black_crows(o, h, lo, c, t, unit):
-        found.append("高値圏からの黒三兵")
-    if (np.isfinite(vol20[t - 1]) and h[t] >= hi52 * 0.995 and (h[t] - lo[t]) >= unit
-            and cd.upper_shadow(o, h, c, t) >= (h[t] - lo[t]) * 0.5 and v[t] >= vol20[t - 1] * 2.0):
-        found.append("最高値で出来高を伴う上ひげ")
-    prior_high = float(np.nanmax(h[-61:-1]))
-    if prior_high >= float(np.nanmax(h[-246:-1])) * 0.999 and cd.one_mon_new_high(o, h, lo, c, t, prior_high):
-        found.append("一文新値（わずかな高値更新で失速）")
     for i in range(t - 2, t + 1):
         if h[i] < lo[i - 1] and lo[i - 1] >= h60 * 0.93 and c[t] < o[t]:
             found.append("窓を開けて下落（下離れ）")
             break
-    if _ok(m25[t]) and c[t] <= h60 * 0.9 and c[t] < m25[t] and cd.on_neck(o, h, lo, c, t, unit):
-        found.append("天井から下げた後のあて首線")
+    if t >= 3 and np.nanmax(h[t - 3:t + 1]) >= h60 * 0.93 and cd.gap_down_black_pair(o, h, lo, c, t):
+        found.append("下放れ並び黒（次の窓開けの下げで確定）")
+    elif t >= 4 and any(cd.gap_down_black_pair(o, h, lo, c, i) for i in (t - 1, t - 2)) and h[t] < lo[t - 1]:
+        found.append("下放れ並び黒の後にさらに窓を開けて下げた（確定）")
 
     # 急騰中に窓を開けて寄り付いた
     if t >= 10 and c[t - 1] / c[t - 11] - 1.0 >= RUNUP_10D and o[t] >= h[t - 1] * 1.02:
@@ -455,6 +451,27 @@ def danger_signals(d: pd.DataFrame, f: Optional[Dict[str, dict]] = None,
                 found.append("急落した日の安値を割り込んだ")
             break
 
+    # 上昇の中でいちばん大きな下げ（本人の相場の一生の図: 天井の目印。S9）
+    if _largest_pullback(h, lo, c, hi52):
+        found.append("上昇の中でいちばん大きな下げ（天井の目印）")
+
+    # 高値圏でボリンジャーバンドの収束から下に放れた（S10）
+    bbl = d["bb_low"].to_numpy(float)
+    width = d["bb_width"].to_numpy(float)
+    if n >= 130 and _ok(bbl[t], bbl[t - 1], width[t], vol20[t - 1]) and np.nanmax(h[-20:]) >= hi52 * TOP_ZONE:
+        w_ref = width[-130:-10]
+        if np.isfinite(np.nanmin(w_ref)) and np.nanmin(width[-10:-1]) <= np.nanmin(w_ref) * 1.1:
+            if c[t] < bbl[t] and c[t - 1] >= bbl[t - 1] and v[t] >= vol20[t - 1] * 1.5:
+                found.append("高値圏でボリンジャーの収束から下放れ")
+
+    # 高値を更新したのに OBV が届かない（S12）
+    ob = d["obv"].to_numpy(float)
+    if t >= 60 and c[t] >= np.nanmax(c[t - 59:t]) and c[t] >= hi52 * 0.97:
+        ob_seg = ob[t - 59:t]
+        rng = float(np.nanmax(ob_seg) - np.nanmin(ob_seg))
+        if rng > 0 and ob[t] < float(np.nanmax(ob_seg)) - rng * OBV_DIV:
+            found.append("高値を更新してもOBVが届かない")
+
     # トレンドラインと形
     if tl and "tl_broken" in tl:
         found.append("上昇トレンドラインを割った")
@@ -471,7 +488,71 @@ def danger_signals(d: pd.DataFrame, f: Optional[Dict[str, dict]] = None,
         found.append("三角保ち合いを下に抜けた")
     if "broadening" in f:
         found.append("ブロードニング（高値圏で振れ幅が広がる）")
+    if "diamond_down" in f:
+        found.append("ダイヤモンド（高値圏）を下に抜けた")
     return found
+
+
+def _candle_tops(o, h, lo, c, v, vol20, m25, atr, t: int) -> List[str]:
+    """t 本目の足が、その時点の高値圏で出た天井の足か（S11）。"""
+    out: List[str] = []
+    if t < 60:
+        return out
+    unit = atr[t] if np.isfinite(atr[t]) else float("nan")
+    h60 = float(np.nanmax(h[t - 59:t + 1]))
+    hi52 = float(np.nanmax(h[max(0, t - 244):t + 1]))
+    if h[t] >= h60 * 0.98 and _ok(m25[t]) and c[t] >= m25[t] * 1.05 and cd.hanging_man(o, h, lo, c, t):
+        out.append("首つり線")
+    if h[t - 1] >= h60 * 0.98 and cd.bearish_engulfing(o, h, lo, c, t, unit) and abs(c[t] - o[t]) >= c[t] * 0.015:
+        out.append("陰の包み足")
+    if h[t - 1] >= hi52 * 0.97 and cd.bearish_harami(o, h, lo, c, t, unit):
+        out.append("最高値圏のはらみ足")
+    if max(h[t - 1], h[t - 2]) >= hi52 * 0.97 and cd.evening_star(o, h, lo, c, t, unit):
+        out.append("宵の明星")
+    if h[t - 1] >= hi52 * 0.97 and cd.dark_cloud(o, h, lo, c, t, unit):
+        out.append("かぶせ線")
+    if h[t - 1] >= hi52 * 0.97 and cd.bearish_meeting(o, h, lo, c, t, unit):
+        out.append("出会い線（陰）")
+    if h[t - 2] >= h60 * 0.97 and cd.three_black_crows(o, h, lo, c, t, unit):
+        out.append("高値圏からの黒三兵")
+    if (np.isfinite(vol20[t - 1]) and h[t] >= hi52 * 0.995 and (h[t] - lo[t]) >= unit
+            and cd.upper_shadow(o, h, c, t) >= (h[t] - lo[t]) * 0.5 and v[t] >= vol20[t - 1] * 2.0):
+        out.append("最高値で出来高を伴う上ひげ")
+    prior_high = float(np.nanmax(h[t - 60:t]))
+    if prior_high >= float(np.nanmax(h[max(0, t - 245):t])) * 0.999 and cd.one_mon_new_high(o, h, lo, c, t, prior_high):
+        out.append("一文新値（わずかな高値更新で失速）")
+    if _ok(m25[t]) and c[t] <= h60 * 0.9 and c[t] < m25[t] and cd.on_neck(o, h, lo, c, t, unit):
+        out.append("天井から下げた後のあて首線")
+    return out
+
+
+def _largest_pullback(h: np.ndarray, lo: np.ndarray, c: np.ndarray, hi52: float) -> bool:
+    """上昇の途中の押し（高値の更新から次の高値の更新まで）の中で、いまの下げがいちばん大きいか（S9）。
+
+    120日の安値から40%以上上げ、その高値が52週高値の97%以上。それまでの押しが2回以上（3%以上）あり、
+    いまの下げがその最大の1.2倍以上で8%以上。今日はじめてその大きさになった。"""
+    n = len(c)
+    if n < 130:
+        return False
+    s = n - 120
+    i0 = s + int(np.nanargmin(lo[s:]))
+    if i0 >= n - 10:
+        return False
+    peak, peak_i, depth = h[i0], i0, 0.0
+    episodes: List[float] = []
+    for i in range(i0 + 1, n):
+        if h[i] > peak:
+            if depth >= PULLBACK_MIN_PRIOR:
+                episodes.append(depth)
+            peak, peak_i, depth = h[i], i, 0.0
+        else:
+            depth = max(depth, 1.0 - lo[i] / peak)
+    if peak_i >= n - 1 or peak < lo[i0] * (1.0 + PULLBACK_RISE) or peak < hi52 * 0.97 or len(episodes) < 2:
+        return False
+    biggest = max(episodes)
+    need = max(biggest * PULLBACK_RATIO, PULLBACK_MIN_NOW)
+    before = max([1.0 - lo[i] / peak for i in range(peak_i + 1, n - 1)], default=0.0)
+    return depth >= need and before < need
 
 
 def formations(d: pd.DataFrame) -> Dict[str, dict]:
