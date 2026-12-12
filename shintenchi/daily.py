@@ -8,7 +8,7 @@ import pandas as pd
 
 from . import candles as cd
 from . import formations as fm
-from .common import _f, _ok, line_at, obv, ohlcv, sma, swing_points, true_range
+from .common import _ok, line_at, obv, ohlcv, sma, swing_points, true_range
 
 MIN_DAYS = 80                # 日足の判定に最低限ほしい本数
 GRANVILLE_SLOPE_DAYS = 5     # 移動平均線の向きを見る日数

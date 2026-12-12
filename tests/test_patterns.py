@@ -179,7 +179,6 @@ def test_granville_50day_bounce():
     c = uptrend_daily(n=250, rate=0.0015, seed=21)
     d = sh.daily_frame(frame(c))
     m50 = d["ma50"].to_numpy()
-    m25 = d["ma25"].to_numpy()
     # 25日線は割り込み、50日線の少し上で踏みとどまって反発
     tail = [m50[-1] * x for x in (1.035, 1.025, 1.016, 1.01, 1.008, 1.013)]
     c2 = np.r_[c, tail]
