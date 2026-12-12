@@ -303,7 +303,7 @@ def test_breadth_counts_and_ratio():
 def test_hindenburg_lights_when_split_market():
     col = sh.BreadthCollector()
     rng = np.random.default_rng(1)
-    n_days = 230
+    n_days = 250            # 年初来（2026年1月から）をまかなう長さ
     for i in range(300):
         c = 1000 * np.cumprod(1 + rng.normal(0, 0.01, n_days))
         if i < 15:      # 新高値
@@ -339,7 +339,7 @@ def test_breadth_highs_lows_from_long_daily_and_latest_date():
     assert b["issues"] == 170
     assert b["hl_issues"] == 300 and b["new_highs"] >= 20
     text = "\n".join(sh.breadth.lines(b))
-    assert "新高値" in text and "（300銘柄の200日）" in text
+    assert "年初来高値" in text and "（300銘柄）" in text
     assert "億円" in text or "兆円" in text
 
 
@@ -349,7 +349,7 @@ def test_breadth_hides_highs_lows_without_long_data():
         col.add(t, df.tail(82))
     b = sh.compute_breadth(col)
     assert b["ok"] and b["hl_issues"] == 0 and not b["hindenburg"]
-    assert not any("新高値" in x for x in sh.breadth.lines(b))
+    assert not any("年初来高値" in x for x in sh.breadth.lines(b))
     assert any("判定できず" in x for x in sh.breadth.lines(b))
 
 

@@ -10,6 +10,7 @@ on:
       - "main.py"
       - "shintenchi/**"
       - "tests/**"
+      - "tools/**"
       - "requirements.txt"
       - "universe_jpx.csv"
       - ".github/workflows/dryrun.yml"
@@ -48,4 +49,35 @@ jobs:
         with:
           name: line-message
           path: line_message.txt
+          if-no-files-found: ignore
+
+  # 新天地さんが自分で挙げた実例（銘柄と日付）で、判定が出るかを確かめる。結果はログの表に出る
+  verify-examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install yfinance "pandas<3" numpy
+
+      - name: Check the examples
+        run: python tools/verify_examples.py | tee verify_examples.txt
+
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-examples
+          path: verify_examples.txt
           if-no-files-found: ignore

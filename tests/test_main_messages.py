@@ -100,7 +100,7 @@ def test_dry_run_does_not_send(monkeypatch, tmp_path):
     assert (tmp_path / "line_message.txt").read_text(encoding="utf-8").count("===== MESSAGE") == 6
 
 
-def test_run_shintenchi_uses_one_year_daily_when_available(monkeypatch):
+def test_run_shintenchi_uses_long_daily_when_available(monkeypatch):
     import numpy as np
     import pandas as pd
 
@@ -114,14 +114,18 @@ def test_run_shintenchi_uses_one_year_daily_when_available(monkeypatch):
     }
     monkeypatch.setattr(main.shintenchi, "fetch_daily", lambda tickers: {"1111.T": long_df})
     monkeypatch.setattr(main.shintenchi, "fetch_weekly", lambda tickers: {})
+    monkeypatch.setattr(main.shintenchi, "fetch_monthly", lambda tickers: {"1111.T": "M"})
     monkeypatch.setattr(main.shintenchi, "fetch_index", lambda t: None)
     seen = {}
 
-    def fake_screen(daily, weekly, breadth):
+    def fake_screen(daily, weekly, breadth, monthly=None, today=None):
         seen.update({t: len(v[2]) for t, v in daily.items()})
+        seen["monthly"] = monthly
         return {"info": {}, "n_candidates": 0, "bottoms": [], "stages": {}, "errors": 0}
 
     monkeypatch.setattr(main.shintenchi, "screen", fake_screen)
     result, err = main.run_shintenchi(extras)
     assert err == ""
-    assert seen == {"1111.T": 250, "2222.T": 82}   # 1年分が取れなかった銘柄は4か月分で判定
+    assert seen["monthly"] == {"1111.T": "M"}
+    del seen["monthly"]
+    assert seen == {"1111.T": 250, "2222.T": 82}   # 長い日足が取れなかった銘柄は4か月分で判定

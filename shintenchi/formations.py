@@ -1,4 +1,4 @@
-"""チャートの形（三尊・2番天井・ネックライン・三角保ち合い・ウェッジ・ブロードニング）。
+"""チャートの形（三尊・2番天井・ネックライン・三角保ち合い・ウェッジ・ブロードニング・ダイヤモンド）。
 
 山と谷（前後 k 本で一番高い/安い足）から形を探し、「今日（最後の足）に形が決まったか」を見る。
 ネックラインや線を抜けたのはここ数本のうち（FRESH 本以内）に限る。古い形は拾わない。
@@ -19,6 +19,7 @@ MIN_GAP = 8          # 2つの山（谷）のあいだの最低本数
 MIN_DEPTH = 0.05     # 2つの山のあいだの谷の深さ
 FLAT_TOL = 0.02      # 上昇三角形: 上値がほぼ水平
 VOL_BREAK = 1.2      # 上に抜けた足の出来高がふだんの何倍か
+SUPPORT_TOUCH = 0.02  # 上昇三角形の下辺: 線の+2%以内まで押した（B5(b)）
 
 
 def _crossed_down(c: np.ndarray, level_fn, t: int) -> bool:
@@ -119,8 +120,14 @@ def detect(h: np.ndarray, l: np.ndarray, c: np.ndarray, v: np.ndarray, vol20: np
             flat_top = abs(H2[1] - H1[1]) / max(H1[1], H2[1]) <= FLAT_TOL
             info_up = {"line": upper(t), "low": float(min(L1[1], L2[1])), "height": height, "vol_ok": vol_ok}
             if flat_top and sl > 0:
-                if _crossed_up(cc, lambda x: max(H1[1], H2[1]), t) and vol_ok:
-                    out["asc_triangle_up"] = {**info_up, "line": max(H1[1], H2[1])}
+                top_line = max(H1[1], H2[1])
+                lo_now = lower(t)
+                if _crossed_up(cc, lambda x: top_line, t) and vol_ok:
+                    out["asc_triangle_up"] = {**info_up, "line": top_line}      # B5(a) 放れにつけ
+                elif (lo_now > 0 and ll[t] <= lo_now * (1.0 + SUPPORT_TOUCH) and cc[t] >= lo_now
+                      and cc[t] > cc[t - 1] and cc[t] < top_line and L2[0] > H1[0]):
+                    # B5(b) 下辺（切り上がる安値の線）まで押して、前の足より高く引けた
+                    out["asc_triangle_support"] = {"line": lo_now, "top": top_line, "low": float(L2[1])}
             elif sh < 0 < sl:
                 if _crossed_up(cc, upper, t) and vol_ok:
                     out["triangle_up"] = info_up
@@ -132,6 +139,17 @@ def detect(h: np.ndarray, l: np.ndarray, c: np.ndarray, v: np.ndarray, vol20: np
             elif sh < 0 and sl < 0 and sh < sl:
                 if _crossed_up(cc, upper, t) and vol_ok:
                     out["falling_wedge_up"] = info_up
+    # ダイヤモンド（S10）: 高値圏で振れ幅が広がってから狭まり、右下の線（いちばん安い谷→次の谷）を割った
+    if len(highs) >= 3 and len(lows) >= 3 and np.isfinite(top_ref):
+        (a1i, a1), (a2i, a2), (a3i, a3) = highs[-3:]
+        (b1i, b1), (b2i, b2), (b3i, b3) = lows[-3:]
+        widen = a2 > a1 and b2 < b1
+        narrow = a3 < a2 and b3 > b2
+        order = a1i < b2i < a3i and b1i < a2i < b3i and t - max(a3i, b3i) <= 25
+        if widen and narrow and order and a2 >= top_ref * 0.97 and (a3 - b3) < (a2 - b2) * 0.8:
+            edge = lambda x: line_at((b2i, b2), (b3i, b3), x)  # noqa: E731
+            if _crossed_down(cc, edge, t):
+                out["diamond_down"] = {"line": edge(t), "top": a2}
     # ブロードニング: 山が3つ続けて切り上がり（1%以上ずつ）、谷が2つ続けて切り下がる。最後の山が52週高値
     if len(highs) >= 3 and len(lows) >= 2 and np.isfinite(top_ref):
         (j1, a1), (j2, a2), (j3, a3) = highs[-3:]

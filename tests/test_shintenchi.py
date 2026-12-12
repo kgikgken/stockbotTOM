@@ -158,15 +158,16 @@ def test_granville_needs_rising_ma25():
     assert "g2" not in sig and "g3" not in sig
 
 
-def test_granville_1_turn_of_ma75():
+def test_B7_granville_1_turn_of_ma50():
     down = 1500 * np.cumprod(np.full(180, 0.997))          # 長い下げ
     bottom = down[-1]
-    flat = bottom * (1 + wiggle(60, 0.002, seed=6))         # 底で横ばい（75日線が下げ止まる）
-    below = np.full(18, bottom * 0.997)                     # 75日線のすぐ下
+    flat = bottom * (1 + wiggle(60, 0.002, seed=6))         # 底で横ばい（50日線が下げ止まる）
+    below = np.full(18, bottom * 0.997)                     # 50日線のすぐ下
     c = np.r_[down, flat, below, bottom * 0.997, bottom * 1.025]   # 最後の日に上に抜ける
     d = sh._daily_frame(frame(c))
-    m75 = d["ma75"].to_numpy()
-    assert m75[-21] < m75[-41]                              # 前は下向きだった
+    assert "ma75" not in d.columns and "ma5" in d.columns   # C3: 5・25・50日線
+    m50 = d["ma50"].to_numpy()
+    assert m50[-21] < m50[-41]                              # 前は下向きだった
     sig = sh.granville(d)
     assert "g1" in sig
 
