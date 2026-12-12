@@ -49,7 +49,8 @@ def test_six_messages_with_warning_on_core(monkeypatch):
 def test_shintenchi_failure_does_not_break_report(monkeypatch):
     monkeypatch.setattr(main, "calc_market_summary", lambda: {"score": 50, "label": "中立", "regime": "neutral"})
     monkeypatch.setattr(main, "fetch_topix17_moves", lambda: ([], "なし"))
-    monkeypatch.setattr(main, "screen_all", lambda market: ([_core("1111.T")], [], [], {"1111.T": ("x", "y", None)}))
+    extras = {"liquid": {"1111.T": ("x", "y", None)}, "breadth": main.shintenchi.BreadthCollector()}
+    monkeypatch.setattr(main, "screen_all", lambda market: ([_core("1111.T")], [], [], extras))
 
     def boom(tickers, **kw):
         raise RuntimeError("yahoo down")
@@ -97,3 +98,30 @@ def test_dry_run_does_not_send(monkeypatch, tmp_path):
     main.main()
     assert called == []
     assert (tmp_path / "line_message.txt").read_text(encoding="utf-8").count("===== MESSAGE") == 6
+
+
+def test_run_shintenchi_uses_one_year_daily_when_available(monkeypatch):
+    import numpy as np
+    import pandas as pd
+
+    idx = pd.bdate_range(end="2026-12-11", periods=250)
+    c = np.linspace(1000, 1200, 250)
+    long_df = pd.DataFrame({"Open": c, "High": c * 1.01, "Low": c * 0.99, "Close": c, "Volume": 1e6}, index=idx)
+    short_df = long_df.tail(82)          # 日報の銘柄ループは4か月分
+    extras = {
+        "liquid": {"1111.T": ("名前", "機械", short_df), "2222.T": ("名前2", "機械", short_df)},
+        "breadth": main.shintenchi.BreadthCollector(),
+    }
+    monkeypatch.setattr(main.shintenchi, "fetch_daily", lambda tickers: {"1111.T": long_df})
+    monkeypatch.setattr(main.shintenchi, "fetch_weekly", lambda tickers: {})
+    monkeypatch.setattr(main.shintenchi, "fetch_index", lambda t: None)
+    seen = {}
+
+    def fake_screen(daily, weekly, breadth):
+        seen.update({t: len(v[2]) for t, v in daily.items()})
+        return {"info": {}, "n_candidates": 0, "bottoms": [], "stages": {}, "errors": 0}
+
+    monkeypatch.setattr(main.shintenchi, "screen", fake_screen)
+    result, err = main.run_shintenchi(extras)
+    assert err == ""
+    assert seen == {"1111.T": 250, "2222.T": 82}   # 1年分が取れなかった銘柄は4か月分で判定

@@ -17,10 +17,7 @@ UNIVERSE_CSV_PATH = "universe_jpx.csv"
 EARNINGS_CSV_PATH = "earnings_jpx.csv"
 CREDIT_CSV_PATH = "credit_jpx.csv"
 
-# 2026-12-12: 4mo → 1y（新天地流の52週高値・75日線の向きに使う）。
-# 既存の判定はどれも直近60日以内の窓と移動平均だけなので、結果は変わらない。
-HISTORY_PERIOD = "1y"
-HISTORY_ROWS = 260
+HISTORY_PERIOD = "4mo"   # 重くしすぎない程度に短縮
 MIN_HISTORY_DAYS = 60
 
 MIN_AVG_TURNOVER = 3e8   # 3億/日
@@ -213,7 +210,7 @@ def fetch_history(ticker: str) -> pd.DataFrame | None:
     if df is None or df.empty:
         return None
 
-    df = df.tail(HISTORY_ROWS)
+    df = df.tail(100)
     if len(df) < MIN_HISTORY_DAYS:
         return None
 
@@ -955,6 +952,8 @@ def screen_all(market: dict) -> tuple[list[dict], list[dict], list[dict], dict]:
     short_rows: list[dict] = []
     # 新天地流に渡す日足（流動性だけ満たした銘柄。値動きの荒さでは落とさない＝放れを拾うため）
     liquid: dict = {}
+    # 新天地流の地合い（騰落レシオ・新高値新安値など）は、取れた全銘柄から数える
+    breadth = shintenchi.BreadthCollector()
 
     for _, row in UNIVERSE.iterrows():
         ticker = row["ticker"]
@@ -964,6 +963,7 @@ def screen_all(market: dict) -> tuple[list[dict], list[dict], list[dict], dict]:
         df = fetch_history(ticker)
         if df is None:
             continue
+        breadth.add(ticker, df)
 
         # 共通のハードフィルタ（短期も中期も最低限は通す）
         if not passes_liquidity(df):
@@ -1111,22 +1111,41 @@ def screen_all(market: dict) -> tuple[list[dict], list[dict], list[dict], dict]:
     watch_rows = sorted(watch_rows, key=lambda x: x["final_rank"], reverse=True)[:5]
     short_rows = sorted(short_rows, key=lambda x: x["score"], reverse=True)[:5]
 
-    return core_rows, watch_rows, short_rows, liquid
+    return core_rows, watch_rows, short_rows, {"liquid": liquid, "breadth": breadth}
 
 
 # ==========================================
 # 相場の一生チェック（新天地流）
 # ==========================================
 
-def run_shintenchi(liquid: dict) -> tuple[dict | None, str]:
+def run_shintenchi(extras: dict) -> tuple[dict | None, str]:
     """新天地流の判定。失敗しても日報の他の部分は止めない。"""
     try:
-        weekly = shintenchi.fetch_weekly(list(liquid.keys()))
-        result = shintenchi.screen(liquid, weekly)
+        liquid = extras.get("liquid", {})
+        tickers = list(liquid.keys())
+        # 日報の銘柄ループは4か月分だけなので、52週高値や75日線に使う1年分の日足は別にまとめて取る
+        daily_1y = shintenchi.fetch_daily(tickers)
+        daily = {t: (name, sector, daily_1y.get(t, df)) for t, (name, sector, df) in liquid.items()}
+        breadth = {}
+        try:
+            collector = extras["breadth"]
+            for t, df in daily_1y.items():
+                collector.add_long(t, df)
+            breadth = shintenchi.compute_breadth(collector, shintenchi.fetch_index)
+        except Exception:
+            traceback.print_exc()
+        weekly = shintenchi.fetch_weekly(tickers)
+        result = shintenchi.screen(daily, weekly, breadth)
         print(
             f"shintenchi: 判定 {len(result['info'])} 銘柄 / 買い候補 {result['n_candidates']} / "
             f"底打ち {len(result['bottoms'])} / 局面 {result['stages']} / エラー {result['errors']}"
         )
+        if breadth.get("ok"):
+            print(
+                "shintenchi: 地合い 騰落レシオ {ad_ratio25:.0f} 新高値 {new_highs} 新安値 {new_lows} "
+                "（{hl_issues}銘柄中） マクレラン {mcclellan:.0f} ヒンデンブルグ {hindenburg} "
+                "騰落の銘柄数 {issues}".format(**breadth)
+            )
         return result, ""
     except Exception as e:
         traceback.print_exc()
@@ -1251,11 +1270,11 @@ def build_line_messages() -> list[str]:
 
     market = calc_market_summary()
     risk_cfg = decide_risk_regime_action(market)
-    core, watch, short_rows, liquid = screen_all(market)
+    core, watch, short_rows, extras = screen_all(market)
     top3_sectors, top_sector_name = fetch_topix17_moves()
 
     # 新天地流: 本命・注目・短期の候補に、右側の局面や売り抜けの形があれば一行添える
-    sh_result, sh_error = run_shintenchi(liquid)
+    sh_result, sh_error = run_shintenchi(extras)
     sh_info = sh_result["info"] if sh_result else {}
     for r in core + watch + short_rows:
         r["sh_warn"] = shintenchi.warning_line(sh_info.get(r["ticker"]))

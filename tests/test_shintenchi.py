@@ -247,7 +247,7 @@ def test_failed_rally_below_high():
     up = np.linspace(800, 1500, 200)
     drop = np.linspace(1500, 1260, 15)
     rebound = np.linspace(1260, 1420, 20)
-    fade = np.linspace(1420, 1390, 10)
+    fade = np.linspace(1420, 1360, 10)   # 戻り高値からも3%以上下げ始めた
     d = sh._daily_frame(frame(np.r_[up, drop, rebound, fade]))
     assert "戻りが高値を抜けない" in sh.danger_signals(d)
 
@@ -298,11 +298,11 @@ def test_screen_end_to_end_and_message():
 def test_fresh_break_is_not_dropped_for_wide_swings(monkeypatch):
     w = range_then_breakout()
     d = frame(uptrend_daily(seed=12, rate=0.001))
-    monkeypatch.setattr(sh, "danger_signals", lambda d: ["高値圏で値動きが荒い"])
+    monkeypatch.setattr(sh.daily, "danger_signals", lambda d, f=None, tl=None: ["高値圏で値動きが荒い"])
     rec = sh.evaluate("1111.T", "A", "機械", d, w)
     assert rec["candidate"] is not None              # 抜けたばかりなら外さない
     assert rec["dangers"] == ["高値圏で値動きが荒い"]   # 警告としては残す
-    monkeypatch.setattr(sh, "danger_signals", lambda d: ["戻りが高値を抜けない"])
+    monkeypatch.setattr(sh.daily, "danger_signals", lambda d, f=None, tl=None: ["戻りが高値を抜けない"])
     assert sh.evaluate("1111.T", "A", "機械", d, w)["candidate"] is None
 
 
