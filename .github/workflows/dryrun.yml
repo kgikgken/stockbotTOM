@@ -1,0 +1,51 @@
+name: stockbot-dryrun
+
+# お試し実行: 本番と同じ main.py を動かし、LINE には送らずに文面だけ出す。
+# LINE の送り先（WORKER_URL など）は渡さないので、間違っても送られない。
+on:
+  workflow_dispatch:
+  # main.py などを変える PR を出すと、自動でお試し実行する（変更をマージする前の確認）
+  pull_request:
+    paths:
+      - "main.py"
+      - "shintenchi/**"
+      - "tests/**"
+      - "requirements.txt"
+      - "universe_jpx.csv"
+      - ".github/workflows/dryrun.yml"
+
+jobs:
+  dryrun:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install yfinance "pandas<3" numpy requests pytest
+
+      # ネットワークを使わないテスト（作った形の株価で、各パターンが拾えるか・日報が6通になるか）
+      - name: Run tests
+        run: python -m pytest tests -q
+
+      - name: Run main.py (LINE には送らない)
+        env:
+          DRY_RUN: "1"
+        run: python main.py
+
+      - name: Keep the message text
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: line-message
+          path: line_message.txt
+          if-no-files-found: ignore
