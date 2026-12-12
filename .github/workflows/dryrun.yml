@@ -72,12 +72,14 @@ jobs:
           pip install yfinance "pandas<3" numpy
 
       - name: Check the examples
-        run: python tools/verify_examples.py | tee verify_examples.txt
+        run: python tools/verify_examples.py --dump verify_data | tee verify_examples.txt
 
-      - name: Keep the result
+      - name: Keep the result and the data
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: verify-examples
-          path: verify_examples.txt
+          path: |
+            verify_examples.txt
+            verify_data/
           if-no-files-found: ignore

@@ -3,7 +3,9 @@
 各例の期間の営業日ごとに、その日までのデータだけで判定する（先のデータは見ない）。
 週足と月足は日足からつくるので、その週・その月の途中までの足になる。月足は締まった月だけを使う。
 
-使い方: python tools/verify_examples.py   （yfinance でデータを取るので、ネットにつながる所で動かす）
+使い方: python tools/verify_examples.py [--dump フォルダ]
+  yfinance でデータを取るので、ネットにつながる所で動かす。--dump を付けると、取った日足を CSV で残す
+  （ネットにつながらない所で、同じデータで調べ直すため）。
 """
 from __future__ import annotations
 
@@ -115,6 +117,9 @@ def _hit(found: Dict[str, List[str]], expect: List[str]) -> List[str]:
 
 
 def main() -> int:
+    dump = sys.argv[sys.argv.index("--dump") + 1] if "--dump" in sys.argv else ""
+    if dump:
+        os.makedirs(dump, exist_ok=True)
     cache: Dict[str, Optional[pd.DataFrame]] = {}
     lines = ["| 銘柄 | 本人の話（出典） | 期間 | 結果 | 最初に出た日と中身 | その期間の局面 |",
              "| --- | --- | --- | --- | --- | --- |"]
@@ -122,6 +127,8 @@ def main() -> int:
     for ticker, name, start, end, expect, note, src in EXAMPLES:
         if ticker not in cache:
             cache[ticker] = _download(ticker)
+            if dump and cache[ticker] is not None:
+                cache[ticker].to_csv(os.path.join(dump, ticker.replace("^", "_") + ".csv"))
         daily = cache[ticker]
         if daily is None or len(daily) < 300:
             lines.append(f"| {name}（{ticker}） | {note}（{src}） | {start}〜{end} | データなし | | |")
