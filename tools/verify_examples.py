@@ -124,6 +124,7 @@ def main() -> int:
     lines = ["| 銘柄 | 本人の話（出典） | 期間 | 結果 | 最初に出た日と中身 | その期間の局面 |",
              "| --- | --- | --- | --- | --- | --- |"]
     n_ok = 0
+    misses: List[str] = []
     for ticker, name, start, end, expect, note, src in EXAMPLES:
         if ticker not in cache:
             cache[ticker] = _download(ticker)
@@ -153,8 +154,15 @@ def main() -> int:
                          f"{first[0].date()} {'・'.join(dict.fromkeys(first[1]))} | {st} |")
         else:
             lines.append(f"| {name}（{ticker}） | {note}（{src}） | {start}〜{end} | 出ない | | {st} |")
+            if "--print-misses" in sys.argv:
+                # 出なかった例は、調べ直せるように期間の手前から日足をログに出す（DATA,銘柄,日付,始,高,安,終,出来高）
+                pos = daily.index.get_indexer([days[-1]])[0] if len(days) else len(daily) - 1
+                for day, r in daily.iloc[max(0, pos - 800):pos + 1].iterrows():
+                    misses.append(f"DATA,{ticker},{day.date()},{r.Open:.4f},{r.High:.4f},{r.Low:.4f},{r.Close:.4f},{r.Volume:.0f}")
     print("\n".join(lines))
     print(f"\n本人の実例 {len(EXAMPLES)} 件のうち、期間中にサインが出たもの: {n_ok} 件")
+    if misses:
+        print("\n".join(dict.fromkeys(misses)))
     return 0
 
 

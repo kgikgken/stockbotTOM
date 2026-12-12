@@ -72,7 +72,7 @@ jobs:
           pip install yfinance "pandas<3" numpy
 
       - name: Check the examples
-        run: python tools/verify_examples.py --dump verify_data | tee verify_examples.txt
+        run: python tools/verify_examples.py --dump verify_data --print-misses | tee verify_examples.txt
 
       - name: Keep the result and the data
         if: always()
