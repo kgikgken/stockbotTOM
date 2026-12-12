@@ -1,0 +1,40 @@
+{
+ "stage": "materials",
+ "date": "__TARGET__",
+ "generated_at": "2026-12-14T06:55:00+09:00",
+ "materials": [
+  {
+   "id": "M1",
+   "code": "0000",
+   "name": "（例）銘柄名",
+   "sector": "機械",
+   "type": "上方修正",
+   "direction": "良い",
+   "freshness": "新着",
+   "fact": "数字を含む事実を1〜2文",
+   "magnitude": {
+    "metric": "通期経常利益予想の修正率",
+    "value": 21.1,
+    "unit": "%"
+   },
+   "published_at": "2026-12-11T15:30+09:00",
+   "next_earnings_date": null,
+   "next_earnings_source": null,
+   "source": "https://example.com/disclosure"
+  }
+ ],
+ "excluded": [],
+ "holdings_news": [],
+ "coverage": {
+  "disclosures_scanned": 0,
+  "opened": 0,
+  "not_opened": 0,
+  "sources": [
+   "確認した情報源"
+  ],
+  "missing": [
+   "確認できなかったものと、その理由"
+  ],
+  "searches": 0
+ }
+}
