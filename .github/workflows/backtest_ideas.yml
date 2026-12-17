@@ -42,7 +42,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: bt/extra.npz
-          key: backtest-ideas-extra-v1-2026-12-17
+          key: backtest-ideas-extra-v2-2026-12-17
       - name: Download dividends and sector ETFs
         if: steps.extra.outputs.cache-hit != 'true'
         run: mkdir -p bt && python -m stockbot.backtest_ideas extra bt/extra.npz
@@ -56,6 +56,6 @@ jobs:
           git checkout -q -B backtest-results origin/backtest-results
           cp bt/ideas/* .
           printf "思いつく限りの15個（docs/ideas_plan_2026-12-17.md）: ideas_*.csv（%s）\n" "${{ github.sha }}" >> README.md
-          git add ideas_months.csv ideas_picks.csv.gz ideas_summary.csv README.md
+          git add ideas_months.csv ideas_picks.csv.gz ideas_summary.csv ideas_summary_tr.csv README.md
           git commit -q -m "backtest: ideas (${{ github.sha }})"
           git push -q origin HEAD:backtest-results
