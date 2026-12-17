@@ -1,8 +1,11 @@
 """思いつく限りの選び方・買う時期を、まとめて過去で確かめる。ルールは docs/ideas_plan_2026-12-17.md（結果を見る前に決めたもの）。
 
 GitHub Actions の中で動かす（.github/workflows/backtest_ideas.yml）:
-    python -m stockbot.backtest_ideas extra EXTRA.npz              … 配当（今の銘柄リスト）と TOPIX-17 業種別 ETF の日足
+    python -m stockbot.backtest_ideas extra EXTRA.npz              … 配当（今の銘柄リスト・TOPIX・業種 ETF）と業種 ETF の日足
     python -m stockbot.backtest_ideas run HIST.npz EXTRA.npz OUTDIR
+
+成績は2通り数える: 株価だけ（決めておいた数え方。これまでの確かめも全部これ）と、配当込み（持っている間に権利落ちした
+配当を足す。TOPIX も分配金込み）。高配当の選び方は株価だけだと配当の分だけ不利になるので、配当込みも見る。
 """
 from __future__ import annotations
 
@@ -14,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from .backtest import TOPIX_ETF, _download_many, _stack, load, regimes
-from .backtest_factors import COST, FIRST_BUY, HOLD, JUMP, LAST_SELL, factors
+from .backtest_factors import COST, FIRST_BUY, HOLD, LAST_SELL, factors
 from .config import CFG
 from .screen import MIN_AVG_TURNOVER
 
@@ -28,18 +31,17 @@ STOCK_IDEAS = ("B_all", "B_high52", "B_mom", "B_lowvol", "B_rev", "L_div", "B_di
 SECTOR_IDEAS = {"S_mom1": (20, False), "S_mom3": (60, False), "S_mom6": (120, False), "S_rev1": (20, True)}
 TIMING_IDEAS = ("T_ma200", "T_on", "T_not_off", "T_ad")
 IDEAS = STOCK_IDEAS + tuple(SECTOR_IDEAS) + TIMING_IDEAS
+REFS = ("L_all", "L_high52", "L_mom", "L_lowvol", "L_rev")   # 参考: 前回の4つ（docs/factor_test_plan.md）を配当込みで
 
 
 # ==========================================
 # 追加のデータを取る（Actions の中で）
 # ==========================================
 
-def download_extra(path: str, log=print) -> None:
+def _dividends(tickers: list[str], log=print) -> tuple[list, list, list, list]:
+    """銘柄ごとの権利落ち日と1株あたりの配当（株式分割は調整済み。終値と同じ物差し）。"""
     import yfinance as yf
 
-    from .data import load_universe
-
-    tickers = load_universe()["ticker"].astype(str).tolist()
     ok, d_t, d_d, d_a = [], [], [], []
     for size in (100, 20):
         okset = set(ok)
@@ -72,7 +74,17 @@ def download_extra(path: str, log=print) -> None:
             time.sleep(1.0)
         if len(ok) == len(tickers):
             break
-    log(f"backtest_ideas: 配当 {len(ok)}/{len(tickers)} 銘柄、権利落ち {len(d_a)} 回")
+    return ok, d_t, d_d, d_a
+
+
+def download_extra(path: str, log=print) -> None:
+    from .data import load_universe
+
+    stocks = load_universe()["ticker"].astype(str).tolist()
+    ok, d_t, d_d, d_a = _dividends(stocks + [TOPIX_ETF] + SECTOR_ETFS, log)
+    n_etf = sum(1 for t in d_t if t == TOPIX_ETF or t in SECTOR_ETFS)
+    log(f"backtest_ideas: 配当 {len(ok)}/{len(stocks) + 1 + len(SECTOR_ETFS)} 銘柄、権利落ち {len(d_a)} 回"
+        f"（うち ETF {n_etf} 回）")
     etf = _download_many(SECTOR_ETFS, "10y", 17, log)
     s_tickers = [t for t in SECTOR_ETFS if t in etf]
     s_dates, a = _stack(etf, s_tickers)
@@ -107,6 +119,21 @@ def buy_days(dates: np.ndarray) -> list[int]:
     return out
 
 
+def dividend_table(e: dict) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    t = pd.Series(e["div_tickers"], dtype=object)
+    if t.empty:
+        return {}
+    return {k: (e["div_dates"][np.asarray(ix)], e["div_amounts"][np.asarray(ix)]) for k, ix in t.groupby(t).groups.items()}
+
+
+def paid(divs: dict, ticker: str, buy: np.datetime64, sell: np.datetime64) -> float:
+    """buy の寄りで買い sell の引けまで持つと受け取る配当（権利落ち日が buy の翌日〜sell のもの）。"""
+    if ticker not in divs:
+        return 0.0
+    d, a = divs[ticker]
+    return float(a[(d > buy) & (d <= sell)].sum())
+
+
 def dividend_yield(div_d: np.ndarray, div_a: np.ndarray, t: np.datetime64, close: float) -> float:
     """t までの1年（365日）に権利落ちした配当の合計 ÷ t の終値（%）。"""
     lo = t - np.timedelta64(365, "D")
@@ -114,15 +141,14 @@ def dividend_yield(div_d: np.ndarray, div_a: np.ndarray, t: np.datetime64, close
     return float(div_a[m].sum() / close * 100) if close > 0 else np.nan
 
 
-def stock_rows(h: dict, e: dict, universe: pd.DataFrame, buys: list[int]) -> pd.DataFrame:
-    """選ぶ日ごとの、対象（L）の銘柄の値と、その回の成績。"""
+def stock_rows(h: dict, e: dict, universe: pd.DataFrame, buys: list[int], divs: dict) -> pd.DataFrame:
+    """選ぶ日ごとの、対象（L）の銘柄の値と、その回の成績（ret: 株価だけ、tr: 配当込み）。"""
     dates = h["dates"]
     col = {t: j for j, t in enumerate(h["tickers"])}
     tickers = [t for t in universe["ticker"] if t in col]
     order = {t: i for i, t in enumerate(tickers)}
     div_ok = set(e["div_ok"])
-    div_idx = {t: np.asarray(ix) for t, ix in pd.Series(range(len(e["div_tickers"]))).groupby(
-        pd.Series(e["div_tickers"])).groups.items()} if len(e["div_tickers"]) else {}
+    none = (np.array([], dtype="datetime64[D]"), np.array([], dtype=np.float64))
     rows = []
     for t in tickers:
         j = col[t]
@@ -135,8 +161,7 @@ def stock_rows(h: dict, e: dict, universe: pd.DataFrame, buys: list[int]) -> pd.
         chg = np.sign(np.diff(c, prepend=np.nan))
         up25 = pd.Series(chg > 0).rolling(25, min_periods=1).sum().to_numpy()
         dn25 = pd.Series(chg < 0).rolling(25, min_periods=1).sum().to_numpy()
-        ix = div_idx.get(t, np.array([], dtype=int))
-        div_d, div_a = e["div_dates"][ix], e["div_amounts"][ix]
+        div_d, div_a = divs.get(t, none)
         for bi in buys:
             D, t_sel = dates[bi], dates[bi - 1]
             k = int(np.searchsorted(d, t_sel, side="right")) - 1
@@ -153,7 +178,10 @@ def stock_rows(h: dict, e: dict, universe: pd.DataFrame, buys: list[int]) -> pd.
             divy = np.nan
             if t in div_ok and k >= 249:
                 divy = dividend_yield(div_d, div_a, t_sel, c[k])
-            rows.append({"buy": str(D), "ticker": t, "order": order[t], "ret": (c[s0 + HOLD - 1] / o[s0] - 1) * 100,
+            s1 = s0 + HOLD - 1
+            got = float(div_a[(div_d > D) & (div_d <= d[s1])].sum())
+            rows.append({"buy": str(D), "ticker": t, "order": order[t], "ret": (c[s1] / o[s0] - 1) * 100,
+                         "tr": ((c[s1] + got) / o[s0] - 1) * 100,
                          "turn20": f.at[k, "turn20"], "high52": f.at[k, "high52"], "mom": f.at[k, "mom"],
                          "lowvol": f.at[k, "lowvol"], "rev": f.at[k, "rev"], "divy": divy,
                          "up25": up25[k], "dn25": dn25[k]})
@@ -162,7 +190,14 @@ def stock_rows(h: dict, e: dict, universe: pd.DataFrame, buys: list[int]) -> pd.
 
 def pick(g: pd.DataFrame, idea: str) -> pd.DataFrame:
     """その回の、選び方ごとの銘柄（g はその回の対象 L の全銘柄）。"""
-    big = g.sort_values(["turn20", "order"], ascending=[False, True]).head(BIG_N)
+    if idea == "L_all":
+        return g
+    if idea in REFS:
+        base = g
+        idea = "B_" + idea[2:]
+    else:
+        base = g.sort_values(["turn20", "order"], ascending=[False, True]).head(BIG_N)
+    big = base
     if idea == "B_all":
         return big
     if idea == "B_high52":
@@ -183,10 +218,12 @@ def pick(g: pd.DataFrame, idea: str) -> pd.DataFrame:
 
 
 def run(h: dict, e: dict, universe: pd.DataFrame, log=print) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """戻り値: (回ごとの成績, 選んだ銘柄)。列 <idea> は株価だけ、<idea>_tr は配当込み。"""
     dates = h["dates"]
     buys = buy_days(dates)
     log(f"backtest_ideas: {len(buys)} 回（{dates[buys[0]]}〜{dates[buys[-1] + HOLD - 1]}）")
-    rows = stock_rows(h, e, universe, buys)
+    divs = dividend_table(e)
+    rows = stock_rows(h, e, universe, buys, divs)
     log(f"backtest_ideas: 対象の行 {len(rows)}")
     col = {t: j for j, t in enumerate(h["tickers"])}
     tx = col[TOPIX_ETF]
@@ -204,15 +241,19 @@ def run(h: dict, e: dict, universe: pd.DataFrame, log=print) -> tuple[pd.DataFra
     for bi in buys:
         D, t_sel, sell = dates[bi], dates[bi - 1], dates[bi + HOLD - 1]
         g = rows[rows["buy"] == str(D)]
-        topix = (h["C"][bi + HOLD - 1, tx] / h["O"][bi, tx] - 1) * 100
-        rec = {"buy": str(D), "sell": str(sell), "topix": topix, "n_L": len(g)}
-        for idea in STOCK_IDEAS:
+        o_t, c_t = h["O"][bi, tx], h["C"][bi + HOLD - 1, tx]
+        topix = (c_t / o_t - 1) * 100
+        topix_tr = ((c_t + paid(divs, TOPIX_ETF, D, sell)) / o_t - 1) * 100
+        rec = {"buy": str(D), "sell": str(sell), "topix": topix, "topix_tr": topix_tr, "n_L": len(g)}
+        for idea in STOCK_IDEAS + REFS:
             p = pick(g, idea)
-            need = BIG_N if idea == "B_all" else TOP_N
-            rec[idea] = p["ret"].mean() - COST if len(p) >= min(need, TOP_N) else np.nan
-            if idea != "B_all":
+            ok = len(p) >= TOP_N
+            rec[idea] = p["ret"].mean() - COST if ok else np.nan
+            rec[f"{idea}_tr"] = p["tr"].mean() - COST if ok else np.nan
+            if idea not in ("B_all", "L_all"):
                 for rank, r in enumerate(p.itertuples(), 1):
-                    chosen.append({"buy": str(D), "idea": idea, "rank": rank, "ticker": r.ticker, "ret": r.ret})
+                    chosen.append({"buy": str(D), "idea": idea, "rank": rank, "ticker": r.ticker, "ret": r.ret,
+                                   "tr": r.tr})
         # 業種の乗り換え
         ts, tD, tE = pd.Timestamp(t_sel), pd.Timestamp(D), pd.Timestamp(sell)
         for idea, (n, ascending) in SECTOR_IDEAS.items():
@@ -222,16 +263,20 @@ def run(h: dict, e: dict, universe: pd.DataFrame, log=print) -> tuple[pd.DataFra
                 if ts not in cs.index or tD not in s_open.index or tE not in cs.index:
                     continue
                 pos = cs.index.get_loc(ts)
-                if pos < n or not np.isfinite(s_open.at[tD, etf]):
+                o = s_open.at[tD, etf]
+                if pos < n or not np.isfinite(o):
                     continue
                 past = cs.iloc[pos] / cs.iloc[pos - n] - 1
-                ret = (cs.at[tE] / s_open.at[tD, etf] - 1) * 100
-                vals.append((past, k, etf, ret))
+                ret = (cs.at[tE] / o - 1) * 100
+                tr = ((cs.at[tE] + paid(divs, etf, D, sell)) / o - 1) * 100
+                vals.append((past, k, etf, ret, tr))
             vals.sort(key=lambda x: (x[0] if ascending else -x[0], x[1]))
             top = vals[:SECTOR_N]
-            rec[idea] = np.mean([x[3] for x in top]) - COST if len(top) == SECTOR_N else np.nan
+            ok = len(top) == SECTOR_N
+            rec[idea] = np.mean([x[3] for x in top]) - COST if ok else np.nan
+            rec[f"{idea}_tr"] = np.mean([x[4] for x in top]) - COST if ok else np.nan
             for rank, x in enumerate(top, 1):
-                chosen.append({"buy": str(D), "idea": idea, "rank": rank, "ticker": x[2], "ret": x[3]})
+                chosen.append({"buy": str(D), "idea": idea, "rank": rank, "ticker": x[2], "ret": x[3], "tr": x[4]})
         # 買う時期（TOPIX を持つか休むか）
         ad = g["up25"].sum() / g["dn25"].sum() * 100 if g["dn25"].sum() > 0 else np.nan
         regime = reg.get(D, "neutral")
@@ -242,39 +287,42 @@ def run(h: dict, e: dict, universe: pd.DataFrame, log=print) -> tuple[pd.DataFra
             "T_ad": bool(np.isfinite(ad) and ad <= 120),
         }
         for idea in TIMING_IDEAS:
-            r = topix if on[idea] else 0.0
-            if state[idea] is not None and state[idea] != on[idea]:
-                r -= SWITCH_COST
+            cost = SWITCH_COST if state[idea] is not None and state[idea] != on[idea] else 0.0
             state[idea] = on[idea]
-            rec[idea] = r
+            rec[idea] = (topix if on[idea] else 0.0) - cost
+            rec[f"{idea}_tr"] = (topix_tr if on[idea] else 0.0) - cost
             rec[f"{idea}_in"] = on[idea]
         rec["regime"], rec["ad25"] = regime, ad
         months.append(rec)
     return pd.DataFrame(months), pd.DataFrame(chosen)
 
 
-def summarize(m: pd.DataFrame) -> pd.DataFrame:
+def summarize(m: pd.DataFrame, total: bool = False) -> pd.DataFrame:
+    """total=False は株価だけ（決めておいた数え方）、True は配当込み（TOPIX も配当込み）。"""
+    sfx = "_tr" if total else ""
+    bench = "topix" + sfx
     out = []
-    for idea in IDEAS:
-        x = m[[idea, "topix", "buy"]].dropna()
-        diff = x[idea] - x["topix"]
+    for idea in IDEAS + REFS:
+        x = m[[idea + sfx, bench, "buy"]].dropna()
+        diff = x[idea + sfx] - x[bench]
         yr = diff.groupby(x["buy"].str[:4]).sum()
         first = diff[x["buy"] < "2022-01-01"].sum()
         second = diff[x["buy"] >= "2022-01-01"].sum()
-        eq = np.cumprod(1 + x[idea].to_numpy() / 100)
+        eq = np.cumprod(1 + x[idea + sfx].to_numpy() / 100)
         t = diff.mean() / (diff.std(ddof=1) / np.sqrt(len(diff))) if len(diff) > 1 and diff.std(ddof=1) > 0 else np.nan
         row = {
-            "idea": idea, "months": len(x), "mean": x[idea].mean(), "excess": diff.mean(), "t": t,
+            "idea": idea, "months": len(x), "mean": x[idea + sfx].mean(), "excess": diff.mean(), "t": t,
             "beat_years": int((yr > 0).sum()), "first_half": first, "second_half": second,
             "total": (eq[-1] - 1) * 100 if len(eq) else np.nan,
             "max_dd": float((eq / np.maximum.accumulate(eq) - 1).min() * 100) if len(eq) else np.nan,
         }
         if f"{idea}_in" in m.columns:
             row["in_share"] = m[f"{idea}_in"].mean() * 100
-        row["pass"] = bool(row["excess"] > 0 and t >= T_MIN and row["beat_years"] >= 5 and first > 0 and second > 0)
+        row["pass"] = (bool(row["excess"] > 0 and t >= T_MIN and row["beat_years"] >= 5 and first > 0 and second > 0)
+                       if idea in IDEAS else np.nan)
         out.append(row)
-    tp = np.cumprod(1 + m["topix"].to_numpy() / 100)
-    out.append({"idea": "TOPIX", "months": len(m), "mean": m["topix"].mean(), "total": (tp[-1] - 1) * 100,
+    tp = np.cumprod(1 + m[bench].to_numpy() / 100)
+    out.append({"idea": "TOPIX", "months": len(m), "mean": m[bench].mean(), "total": (tp[-1] - 1) * 100,
                 "max_dd": float((tp / np.maximum.accumulate(tp) - 1).min() * 100)})
     return pd.DataFrame(out)
 
@@ -292,10 +340,12 @@ def main(argv: list[str]) -> int:
         months, chosen = run(h, e, load_universe())
         months.to_csv(out / "ideas_months.csv", index=False)
         chosen.to_csv(out / "ideas_picks.csv.gz", index=False)
-        s = summarize(months)
-        s.to_csv(out / "ideas_summary.csv", index=False)
         pd.set_option("display.width", 200)
-        print(s.round(2).to_string(index=False))
+        for total, name in ((False, "ideas_summary.csv"), (True, "ideas_summary_tr.csv")):
+            s = summarize(months, total)
+            s.to_csv(out / name, index=False)
+            print("配当込み" if total else "株価だけ（決めておいた数え方）")
+            print(s.round(2).to_string(index=False))
         return 0
     print(__doc__)
     return 2
