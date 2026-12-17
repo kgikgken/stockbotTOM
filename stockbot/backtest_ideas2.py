@@ -20,6 +20,7 @@ import pandas as pd
 from .backtest import TOPIX_ETF, US_TICKERS, _download_many, _stack, load, regimes
 from .backtest_factors import COST, factors
 from .backtest_ideas import _dividends, dividend_table, dividend_yield, load_extra, paid
+from .clock import holidays
 from .screen import MIN_AVG_TURNOVER
 
 OLD = ("2006-01-01", "2017-12-31")       # A・B の確かめの期間（前回の期間を含めない）
@@ -108,11 +109,50 @@ def blocks(dates: np.ndarray, span: tuple[str, str], n: int) -> list[int]:
     return out
 
 
-def topix_series(L: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+def _holiday_array() -> np.ndarray:
+    return np.array(sorted(holidays()), dtype="datetime64[D]")
+
+
+def drop_holidays(h: dict) -> dict:
+    """yfinance の日足に入っている東証の休業日の行を外す（2017-07〜2018-12 に、値が動かない行が20日ほどある）。
+    休業日の表は 2015 年から（それより前は出来高0の行を外す: topix_series）。"""
+    keep = ~np.isin(h["dates"], _holiday_array())
+    if keep.all():
+        return h
+    out = dict(h)
+    out["dates"] = h["dates"][keep]
+    for k in ("O", "H", "L", "C", "V"):
+        if k in h:
+            out[k] = h[k][keep]
+    return out
+
+
+def adjust_splits(d: np.ndarray, o: np.ndarray, c: np.ndarray, div_d: np.ndarray, div_a: np.ndarray,
+                  log=print) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """1日で半分以下・1.5倍以上になったところを、反映されていない分割・併合とみなし、その前の値と配当を割り戻す
+    （1306.T は 2014 年末に1口→10口。yfinance の日足はそこで約90%下がっている）。"""
+    o, c, div_a = o.astype(float).copy(), c.astype(float).copy(), div_a.astype(float).copy()
+    for i in np.flatnonzero((c[1:] / c[:-1] < 0.5) | (c[1:] / c[:-1] > 1.5)) + 1:
+        ratio = c[i - 1] / c[i]
+        k = float(round(ratio)) if ratio >= 1 else 1 / round(1 / ratio)
+        if k == 1 or abs(ratio / k - 1) > 0.15:
+            log(f"backtest_ideas2: {d[i]} の動き（{(1 / ratio - 1) * 100:+.0f}%）は分割とみなせないので、そのまま")
+            continue
+        o[:i] /= k
+        c[:i] /= k
+        div_a[div_d < d[i]] /= k
+        log(f"backtest_ideas2: {d[i]} を分割（1→{k:g}）とみなして、その前の値を割り戻した")
+    return o, c, div_a
+
+
+def topix_series(L: dict, log=print) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    """1306.T の日足（値と出来高がある日。東証の休業日を外し、反映されていない分割を直す）と分配金。"""
     j = L["tickers"].index(TOPIX_ETF)
-    ok = np.isfinite(L["O"][:, j]) & np.isfinite(L["C"][:, j])
-    divs = {TOPIX_ETF: (L["div_dates"], L["div_amounts"])}
-    return L["dates"][ok], L["O"][ok, j], L["C"][ok, j], divs
+    ok = np.isfinite(L["O"][:, j]) & np.isfinite(L["C"][:, j]) & (np.nan_to_num(L["V"][:, j]) > 0)
+    ok &= ~np.isin(L["dates"], _holiday_array())
+    d = L["dates"][ok]
+    o, c, div_a = adjust_splits(d, L["O"][ok, j], L["C"][ok, j], L["div_dates"], L["div_amounts"], log)
+    return d, o, c, {TOPIX_ETF: (L["div_dates"], div_a)}
 
 
 def total(o: np.ndarray, c: np.ndarray, d: np.ndarray, divs: dict, ticker: str, i: int, k: int) -> float:
@@ -132,8 +172,8 @@ def verdict(diff: float, t: float, bar: float) -> str:
 # A. 地合いスコアの向き
 # ==========================================
 
-def part_a(L: dict) -> tuple[list[dict], pd.DataFrame]:
-    d, o, c, divs = topix_series(L)
+def part_a(L: dict, log=print) -> tuple[list[dict], pd.DataFrame]:
+    d, o, c, divs = topix_series(L, log)
     summary, rows = [], []
     for period, span in (("2006-2017", OLD), ("2018-2025", NEW)):
         for n in (1, 5, 20):
@@ -147,7 +187,7 @@ def part_a(L: dict) -> tuple[list[dict], pd.DataFrame]:
             diff, t = welch(r[on], r[~on])
             diff_off, t_off = welch(r[off], r[~off])
             summary.append({
-                "test": f"A{n}", "period": period, "n": len(r), "n_a": int(on.sum()), "a": _mean(r[on]),
+                "test": f"A{n}", "period": period, "start": str(d[idx[0]]), "end": str(d[idx[-1] + n - 1]), "n": len(r), "n_a": int(on.sum()), "a": _mean(r[on]),
                 "b": _mean(r[~on]), "diff": diff, "t": t, "n_off": int(off.sum()), "off": _mean(r[off]),
                 "diff_off": diff_off, "t_off": t_off,
                 "verdict": verdict(diff, t, T_CONFIRM) if (n == 20 and period == "2006-2017") else "",
@@ -162,8 +202,8 @@ def part_a(L: dict) -> tuple[list[dict], pd.DataFrame]:
 # B. 200日線の向き
 # ==========================================
 
-def part_b(L: dict) -> tuple[list[dict], pd.DataFrame]:
-    d, o, c, divs = topix_series(L)
+def part_b(L: dict, log=print) -> tuple[list[dict], pd.DataFrame]:
+    d, o, c, divs = topix_series(L, log)
     ma = pd.Series(c).rolling(200).mean().to_numpy()
     summary, rows = [], []
     for period, span in (("2006-2017", OLD), ("2018-2025", NEW)):
@@ -171,7 +211,8 @@ def part_b(L: dict) -> tuple[list[dict], pd.DataFrame]:
         above = np.array([c[i - 1] > ma[i - 1] for i in idx])
         r = np.array([total(o, c, d, divs, TOPIX_ETF, i, i + 19) for i in idx])
         diff, t = welch(r[above], r[~above])
-        summary.append({"test": "B20", "period": period, "n": len(r), "n_a": int(above.sum()), "a": _mean(r[above]),
+        summary.append({"test": "B20", "period": period, "start": str(d[idx[0]]), "end": str(d[idx[-1] + 19]),
+                        "n": len(r), "n_a": int(above.sum()), "a": _mean(r[above]),
                         "b": _mean(r[~above]), "diff": diff, "t": t,
                         "verdict": verdict(diff, t, T_CONFIRM) if period == "2006-2017" else ""})
         rows += [{"test": "B20", "date": str(d[i]), "above": bool(a), "ret": x} for i, a, x in zip(idx, above, r)]
@@ -284,8 +325,8 @@ def tom_flags(d: np.ndarray) -> np.ndarray:
     return flag
 
 
-def part_d(L: dict) -> tuple[list[dict], pd.DataFrame]:
-    d, o, c, divs = topix_series(L)
+def part_d(L: dict, log=print) -> tuple[list[dict], pd.DataFrame]:
+    d, o, c, divs = topix_series(L, log)
     r = np.full(len(d), np.nan)
     for i in range(1, len(d)):
         r[i] = ((c[i] + paid(divs, TOPIX_ETF, d[i - 1], d[i])) / c[i - 1] - 1) * 100
@@ -314,7 +355,9 @@ def part_d(L: dict) -> tuple[list[dict], pd.DataFrame]:
     hold = (np.prod(1 + r[span] / 100) - 1) * 100
     strat = (np.prod(1 + w["ret"].to_numpy() / 100) - 1) * 100 if len(w) else np.nan
     ok = bool(diff > 0 and t >= T_NEW and d1 > 0 and d2 > 0)
-    summary = [{"test": "D", "period": "2006-2025", "n": int((span & flag).sum()), "n_b": int((span & ~flag).sum()),
+    used = d[span]
+    summary = [{"test": "D", "period": "2006-2025", "start": str(used[0]), "end": str(used[-1]),
+                "n": int((span & flag).sum()), "n_b": int((span & ~flag).sum()),
                 "a": _mean(r[span & flag]), "b": _mean(r[span & ~flag]), "diff": diff, "t": t,
                 "first_half": d1, "first_t": t1, "second_half": d2, "second_t": t2, "pass": ok,
                 "windows": len(w), "strategy_total": strat, "hold_total": hold}]
@@ -391,13 +434,13 @@ def main(argv: list[str]) -> int:
     if argv and argv[0] == "run" and len(argv) == 5:
         from .data import load_universe
 
-        h, e, L = load(argv[1]), load_extra(argv[2]), load_long(argv[3])
+        h, e, L = drop_holidays(load(argv[1])), load_extra(argv[2]), load_long(argv[3])
         out = Path(argv[4])
         out.mkdir(parents=True, exist_ok=True)
         uni = load_universe()
         sa, ra = part_a(L)
-        sb, rb = part_b(L)
-        sd, wd = part_d(L)
+        sb, rb = part_b(L, log=lambda m: None)
+        sd, wd = part_d(L, log=lambda m: None)
         evc = part_c(h, e, uni)
         eve = part_e(h, e, uni)
         summary = pd.DataFrame(sa + sb + summarize_c(evc) + sd + summarize_e(eve))

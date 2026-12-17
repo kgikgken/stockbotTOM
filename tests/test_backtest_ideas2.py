@@ -126,3 +126,31 @@ def test_part_e_events(monkeypatch):
     assert thr["sell"] == str(d[kx + 19]) and abs(thr["ret"] - want) < 1e-9
     s = b2.summarize_e(out)
     assert [x["test"] for x in s] == ["E_pre", "E_through"]
+
+
+def test_adjust_splits():
+    d = pd.bdate_range("2014-12-15", periods=10).values.astype("datetime64[D]")
+    c = np.array([100.0] * 5 + [10.2] * 5)                     # 1口→10口（その日に +2%）
+    dd = np.array([d[2], d[7]])
+    o, c2, da = b2.adjust_splits(d, c.copy(), c, dd, np.array([2.0, 0.3]), log=lambda m: None)
+    assert np.allclose(c2[:5], 10.0) and np.allclose(c2[5:], 10.2) and np.allclose(da, [0.2, 0.3])
+    _, c3, _ = b2.adjust_splits(d, c[::-1].copy(), c[::-1].copy(), dd, np.array([1.0, 1.0]), log=lambda m: None)
+    assert np.allclose(c3[:5], 102.0)                           # 併合（10口→1口）も直す（10.2 × 10）
+    odd = np.array([100.0] * 5 + [40.0] * 5)                    # 1/2.5 は分割の比にならない → そのまま
+    _, c4, _ = b2.adjust_splits(d, odd.copy(), odd.copy(), dd, np.array([1.0, 1.0]), log=lambda m: None)
+    assert np.allclose(c4, odd)
+
+
+def test_drop_holidays_and_topix_series():
+    d = pd.bdate_range("2017-12-27", "2018-01-12").values.astype("datetime64[D]")   # 2018-01-01〜03・08 は休業日
+    n = len(d)
+    h = {"dates": d, "tickers": ["1306.T"], "O": np.ones((n, 1)), "C": np.ones((n, 1)), "V": np.ones((n, 1)),
+         "H": np.ones((n, 1)), "L": np.ones((n, 1))}
+    out = b2.drop_holidays(h)
+    gone = {"2018-01-01", "2018-01-02", "2018-01-03", "2018-01-08"}
+    assert gone.isdisjoint(set(out["dates"].astype(str))) and len(out["dates"]) == n - 4 and out["C"].shape == (n - 4, 1)
+    h["V"][1, 0] = 0                                            # 出来高0の行（2017-12-28）も外す
+    h["div_dates"] = np.array([], dtype="datetime64[D]")
+    h["div_amounts"] = np.array([])
+    dd, _, _, _ = b2.topix_series(h, log=lambda m: None)
+    assert "2017-12-28" not in set(dd.astype(str)) and gone.isdisjoint(set(dd.astype(str)))
