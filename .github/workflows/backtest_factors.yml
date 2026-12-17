@@ -1,0 +1,52 @@
+name: stockbot-backtest-factors
+
+# 別の選び方（52週高値の近く・中期の上昇の強さ・値動きの小ささ・1か月の下げすぎ）を過去で確かめる。
+# ルールは docs/factor_test_plan.md（結果を見る前に決めたもの）。結果は backtest-results の factor_*.csv。
+# LINE には送らない。
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: stockbot-backtest
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  factors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+      - name: Restore the daily bars
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: bt/history.npz
+          key: backtest-history-v1-2026-12-17
+      - name: Download the daily bars
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: mkdir -p bt && python -m stockbot.backtest download bt/history.npz
+      - name: Run the four patterns
+        run: python -m stockbot.backtest_factors bt/history.npz bt/factors
+      - name: Save to the backtest-results branch
+        run: |
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          git checkout -q -B backtest-results origin/backtest-results
+          cp bt/factors/* .
+          printf "別の選び方（docs/factor_test_plan.md）: factor_*.csv（%s）\n" "${{ github.sha }}" >> README.md
+          git add factor_months.csv factor_picks.csv.gz factor_summary.csv README.md
+          git commit -q -m "backtest: factors (${{ github.sha }})"
+          git push -q origin HEAD:backtest-results
