@@ -15,12 +15,12 @@ from .config import CFG
 from .data import fetch_history
 from .indicators import safe_float
 from .market import calc_final_rank, calc_market_fit, calc_theme_score
-from .news import fetch_news_score
 
 F = CFG["filters"]
 MIN_AVG_TURNOVER = F["min_avg_turnover"]
 MAX_ATR_RATIO = F["max_atr_ratio"]
 MAX_ATR_MULTIPLE = F["max_atr_multiple"]
+EARNINGS_WINDOW_DAYS = F["earnings_window_days"]
 
 P = CFG["pullback"]
 RSI_MIN = P["rsi_min"]
@@ -106,7 +106,7 @@ def passes_trend(df: pd.DataFrame) -> bool:
 
 
 def passes_event_risk(ticker: str, df: pd.DataFrame, earnings: pd.DataFrame) -> bool:
-    """決算日 ±3営業日を除外。CSVにない銘柄はスルー。"""
+    """決算発表日の前後 N 日（暦日。config の earnings_window_days）を除外。予定が無い銘柄は通す。"""
     if earnings.empty:
         return True
 
@@ -114,14 +114,13 @@ def passes_event_risk(ticker: str, df: pd.DataFrame, earnings: pd.DataFrame) -> 
     if sub.empty:
         return True
 
-    earnings_date = sub["earnings_date"].iloc[0]
-    if pd.isna(earnings_date):
-        return True
-
     last_date = df.index[-1].date()
-    diff = (earnings_date - last_date).days
-    if -3 <= diff <= 3:
-        return False
+    for earnings_date in sub["earnings_date"]:
+        if pd.isna(earnings_date):
+            continue
+        diff = (earnings_date - last_date).days
+        if -EARNINGS_WINDOW_DAYS <= diff <= EARNINGS_WINDOW_DAYS:
+            return False
 
     return True
 
@@ -489,7 +488,7 @@ def classify_core_watch(entry_edge: int) -> str | None:
     return None
 
 
-def screen_all(market: dict, refs: Refs) -> tuple[list[dict], list[dict], list[dict], dict]:
+def screen_all(market: dict, refs: Refs, cutoff=None) -> tuple[list[dict], list[dict], list[dict], dict]:
     core_rows: list[dict] = []
     watch_rows: list[dict] = []
     short_rows: list[dict] = []
@@ -508,7 +507,7 @@ def screen_all(market: dict, refs: Refs) -> tuple[list[dict], list[dict], list[d
         sector = row["sector"]
         n_universe += 1
 
-        df = fetch_history(ticker)
+        df = fetch_history(ticker, cutoff)
         if df is None:
             continue
         n_fetched += 1
@@ -528,7 +527,6 @@ def screen_all(market: dict, refs: Refs) -> tuple[list[dict], list[dict], list[d
 
         volume_state = analyze_volume_state(df)
         candle = analyze_candle(df)
-        news_score, news_flag = fetch_news_score(ticker)
 
         # ---------- 中期（Core / Watch） ----------
         if passes_trend(df) and is_deep_pullback(df, ticker):
@@ -564,7 +562,7 @@ def screen_all(market: dict, refs: Refs) -> tuple[list[dict], list[dict], list[d
                 elif rr >= 1.5:
                     rr_adj_edge = min(100, entry_edge + 5)
 
-                final_rank = calc_final_rank(rr_adj_edge, theme_score, market_fit, news_score, market)
+                final_rank = calc_final_rank(rr_adj_edge, theme_score, market_fit, market)
 
                 rec = {
                     "ticker": ticker,
@@ -582,8 +580,6 @@ def screen_all(market: dict, refs: Refs) -> tuple[list[dict], list[dict], list[d
                     "sl": sl,
                     "entry_price": entry_price,
                     "rr": rr,
-                    "news_score": news_score,
-                    "news_flag": news_flag,
                     "reasons": " / ".join(reasons_edge),
                 }
 
@@ -593,17 +589,7 @@ def screen_all(market: dict, refs: Refs) -> tuple[list[dict], list[dict], list[d
                     watch_rows.append(rec)
 
         # ---------- 短期（ShortTerm） ----------
-        patterns = detect_shortterm_patterns(df)
-        st_patterns = list(patterns)
-
-        # ニュース＋出来高スパイクの特例パターン（地合いがリスクオン寄りのときだけ）
-        if (
-            not st_patterns and
-            news_score >= 4 and
-            (volume_state["weak_spike"] or volume_state["strong_spike"]) and
-            market["regime"] == "risk_on"
-        ):
-            st_patterns.append("ニュース＋出来高")
+        st_patterns = detect_shortterm_patterns(df)
 
         if st_patterns:
             last = df.iloc[-1]
@@ -618,14 +604,8 @@ def screen_all(market: dict, refs: Refs) -> tuple[list[dict], list[dict], list[d
                 score += 60
             if "RSIオーバーシュート" in st_patterns:
                 score += 40
-            if "ニュース＋出来高" in st_patterns:
-                score += 30
             if passes_trend(df):
                 score += 10
-            if news_score >= 4:
-                score += 10
-            if news_score <= -4:
-                score -= 20
 
             # 1〜3日イメージの値幅（MA5/MA10付近＋ATRの1/3）
             if np.isfinite(price) and np.isfinite(ma5) and np.isfinite(ma10) and np.isfinite(atr):
@@ -652,8 +632,6 @@ def screen_all(market: dict, refs: Refs) -> tuple[list[dict], list[dict], list[d
                     "range_low": range_low,
                     "range_high": range_high,
                     "tp_short": tp_short,
-                    "news_score": news_score,
-                    "news_flag": news_flag,
                 }
             )
 

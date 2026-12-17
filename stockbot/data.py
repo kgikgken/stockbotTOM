@@ -29,18 +29,14 @@ def load_universe() -> pd.DataFrame:
 
 
 def load_earnings() -> pd.DataFrame:
+    """決算発表予定日（JPX。列 code,date,name）→ ticker, earnings_date（date 型）。無ければ空。"""
     p = path("earnings")
     if not os.path.exists(p):
         return pd.DataFrame(columns=["ticker", "earnings_date"])
-    df = pd.read_csv(p)
-    df["ticker"] = df["ticker"].astype(str)
-    if "earnings_date" in df.columns:
-        df["earnings_date"] = pd.to_datetime(
-            df["earnings_date"], errors="coerce"
-        ).dt.date
-    else:
-        df["earnings_date"] = pd.NaT
-    return df
+    df = pd.read_csv(p, dtype=str).fillna("")
+    df["ticker"] = df["code"].str.strip().str.upper() + ".T"
+    df["earnings_date"] = pd.to_datetime(df["date"], errors="coerce").dt.date
+    return df.dropna(subset=["earnings_date"])[["ticker", "earnings_date"]].reset_index(drop=True)
 
 
 def load_credit() -> pd.DataFrame:
@@ -63,7 +59,17 @@ def load_credit() -> pd.DataFrame:
 # 株価
 # ==========================================
 
-def fetch_history(ticker: str) -> pd.DataFrame | None:
+def trim_to(df: pd.DataFrame | None, cutoff) -> pd.DataFrame | None:
+    """cutoff（date）より後の足を捨てる（取引時間中に動いたときの、まだ確定していない今日の足）。"""
+    if df is None or cutoff is None or len(df) == 0:
+        return df
+    idx = pd.DatetimeIndex(df.index)
+    if idx.tz is not None:
+        idx = idx.tz_localize(None)
+    return df[idx.normalize() <= pd.Timestamp(cutoff)]
+
+
+def fetch_history(ticker: str, cutoff=None) -> pd.DataFrame | None:
     try:
         df = yf.download(
             ticker,
@@ -78,6 +84,7 @@ def fetch_history(ticker: str) -> pd.DataFrame | None:
     if df is None or df.empty:
         return None
 
+    df = trim_to(df, cutoff)
     df = df.tail(HISTORY_TAIL)
     if len(df) < MIN_HISTORY_DAYS:
         return None
