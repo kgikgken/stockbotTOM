@@ -1,0 +1,51 @@
+name: stockbot-backtest-exits
+
+# 売り方（出口のルール）だけ変えて、過去の候補（backtest-results の picks.csv.gz・sh_picks.csv.gz）を
+# 答え合わせし直す（stockbot/backtest_exits.py）。結果は backtest-results の exits.csv.gz。LINE には送らない。
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: stockbot-backtest
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  exits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+      - uses: actions/cache/restore@v6
+        with:
+          path: bt/history.npz
+          key: backtest-history-v1-2026-12-17
+          fail-on-cache-miss: true
+      - name: Re-check the past picks with other exits
+        run: |
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          mkdir -p bt/in
+          git show origin/backtest-results:picks.csv.gz > bt/in/picks.csv.gz
+          git show origin/backtest-results:sh_picks.csv.gz > bt/in/sh_picks.csv.gz
+          python -m stockbot.backtest_exits bt/history.npz bt/in/picks.csv.gz bt/in/sh_picks.csv.gz bt/exits.csv.gz
+      - name: Save to the backtest-results branch
+        run: |
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          git checkout -q -B backtest-results origin/backtest-results
+          cp bt/exits.csv.gz .
+          printf "出口のルール違い: exits.csv.gz（%s）\n" "${{ github.sha }}" >> README.md
+          git add exits.csv.gz README.md
+          git commit -q -m "backtest: exits (${{ github.sha }})"
+          git push -q origin HEAD:backtest-results
