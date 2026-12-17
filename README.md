@@ -3,3 +3,4 @@
 出口のルール違い: exits.csv.gz（195f41ddaaef12d596e5e6e121e4898ba8fb5c7f）
 別の選び方（docs/factor_test_plan.md）: factor_*.csv（07f0ab3aa52770a16ebd770e64a9507f6d0edfe7）
 思いつく限りの15個（docs/ideas_plan_2026-12-17.md）: ideas_*.csv（de51d9d8ba15ae75d4e9fd1fcca44ee9935b850d）
+思いつく限りの15個（docs/ideas_plan_2026-12-17.md）: ideas_*.csv（765419e9bfe331c5754cc28054b0fb60f9fc181a）
