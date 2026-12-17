@@ -31,11 +31,37 @@ def test_universe_keeps_only_stocks_on_the_three_markets():
     assert u.set_index("ticker").loc["7203.T", "industry_big"] == "自動車・輸送機"
 
 
-def test_fetch_universe_reads_the_excel_file():
+def test_fetch_universe_follows_the_link_on_the_page():
     buf = io.BytesIO()
     LISTED.to_excel(buf, index=False)
-    u = jpx.fetch_universe(get=lambda url: buf.getvalue())
-    assert len(u) == 3
+    files = {
+        jpx.LISTED_PAGE: b'<a href="/markets/statistics-equities/misc/new-att/data_j.xlsx"><img alt="Excel"></a>',
+        "https://www.jpx.co.jp/markets/statistics-equities/misc/new-att/data_j.xlsx": buf.getvalue(),
+    }
+    seen = []
+
+    def get(url):
+        seen.append(url)
+        if url not in files:
+            raise RuntimeError("404")
+        return files[url]
+
+    u = jpx.fetch_universe(get=get, log=lambda m: None)
+    assert len(u) == 3 and seen == list(files)
+
+
+def test_fetch_universe_falls_back_to_the_known_urls():
+    buf = io.BytesIO()
+    LISTED.to_excel(buf, index=False)
+
+    def get(url):
+        if url == jpx.LISTED_URLS[1]:
+            return buf.getvalue()
+        raise RuntimeError("404")
+
+    assert len(jpx.fetch_universe(get=get, log=lambda m: None)) == 3
+    with pytest.raises(ValueError):
+        jpx.fetch_universe(get=lambda url: (_ for _ in ()).throw(RuntimeError("down")), log=lambda m: None)
 
 
 def _earnings_xlsx(rows):
