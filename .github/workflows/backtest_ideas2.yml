@@ -1,0 +1,70 @@
+name: stockbot-backtest-ideas2
+
+# 確かめの3回目（docs/ideas2_plan_2026-12-17.md。結果を見る前に決めたもの）: 地合いスコアと200日線の向き
+# （2006〜2017）、出来高を伴う急騰の後追い、月末月初、配当の権利取りの前。結果は backtest-results の ideas2_*.csv。
+# LINE には送らない。
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: stockbot-backtest
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  ideas2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+      - name: Restore the daily bars
+        id: daily
+        uses: actions/cache@v6
+        with:
+          path: bt/history.npz
+          key: backtest-history-v1-2026-12-17
+      - name: Download the daily bars
+        if: steps.daily.outputs.cache-hit != 'true'
+        run: mkdir -p bt && python -m stockbot.backtest download bt/history.npz
+      - name: Restore dividends and sector ETFs
+        id: extra
+        uses: actions/cache@v6
+        with:
+          path: bt/extra.npz
+          key: backtest-ideas-extra-v2-2026-12-17
+      - name: Download dividends and sector ETFs
+        if: steps.extra.outputs.cache-hit != 'true'
+        run: mkdir -p bt && python -m stockbot.backtest_ideas extra bt/extra.npz
+      - name: Restore the long TOPIX and US bars
+        id: long
+        uses: actions/cache@v6
+        with:
+          path: bt/long.npz
+          key: backtest-long-v1-2026-12-17
+      - name: Download the long TOPIX and US bars
+        if: steps.long.outputs.cache-hit != 'true'
+        run: mkdir -p bt && python -m stockbot.backtest_ideas2 long bt/long.npz
+      - name: Run
+        run: python -m stockbot.backtest_ideas2 run bt/history.npz bt/extra.npz bt/long.npz bt/ideas2
+      - name: Save to the backtest-results branch
+        run: |
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          git checkout -q -B backtest-results origin/backtest-results
+          cp bt/ideas2/* .
+          printf "確かめの3回目（docs/ideas2_plan_2026-12-17.md）: ideas2_*.csv（%s）\n" "${{ github.sha }}" >> README.md
+          git add ideas2_summary.csv ideas2_timing.csv ideas2_tom.csv ideas2_c_events.csv.gz ideas2_e_events.csv.gz README.md
+          git commit -q -m "backtest: ideas2 (${{ github.sha }})"
+          git push -q origin HEAD:backtest-results
