@@ -46,7 +46,7 @@ ST_OPEN, ST_NOFILL, ST_TP, ST_SL, ST_TIME = "途中", "買えず", "目標到達
 # 日足を取る（Actions の中で）
 # ==========================================
 
-def _download_many(tickers: list[str], period: str, chunk: int, log=print) -> dict:
+def _download_many(tickers: list[str], period: str, chunk: int, log=print, interval: str = "1d") -> dict:
     """まとめて取る（stockbot.data.fetch_histories と同じ取り方）。戻り値: {銘柄: Open..Volume の表}"""
     import yfinance as yf
 
@@ -60,7 +60,7 @@ def _download_many(tickers: list[str], period: str, chunk: int, log=print) -> di
         for i in range(0, len(missing), size):
             part = missing[i:i + size]
             try:
-                raw = yf.download(part, period=period, interval="1d", auto_adjust=False,
+                raw = yf.download(part, period=period, interval=interval, auto_adjust=False,
                                   progress=False, group_by="ticker", threads=4)
             except Exception as e:
                 log(f"backtest: 取得に失敗（{len(part)}銘柄）: {e!r}"[:200])
@@ -73,13 +73,13 @@ def _download_many(tickers: list[str], period: str, chunk: int, log=print) -> di
     missing = [t for t in tickers if t not in out]
     for t in missing[:200]:
         try:
-            raw = yf.download(t, period=period, interval="1d", auto_adjust=False, progress=False)
+            raw = yf.download(t, period=period, interval=interval, auto_adjust=False, progress=False)
             if raw is not None and len(raw):
                 raw.columns = raw.columns.get_level_values(0) if isinstance(raw.columns, pd.MultiIndex) else raw.columns
                 out[t] = raw[list(FIELDS)].dropna(how="all")
         except Exception:
             pass
-    log(f"backtest: {len(out)}/{len(tickers)} 銘柄の日足（{period}）")
+    log(f"backtest: {len(out)}/{len(tickers)} 銘柄（{period}・{interval}）")
     return out
 
 

@@ -1,0 +1,128 @@
+name: stockbot-backtest-shintenchi
+
+# 過去の答え合わせ（6通目・新天地流）: shintenchi.screen を過去の日に当てはめる（LINE には送らない）。
+# 日足（約10年）と週足（約20年）はキャッシュに置く。日を8組に分けて同時に動かし、最後にまとめて
+# ブランチ backtest-results に sh_picks.csv.gz・sh_pool.csv.gz を置く。
+on:
+  workflow_dispatch:
+    inputs:
+      first_day:
+        description: "日足の最後の日の最初"
+        default: "2018-01-04"
+      last_day:
+        description: "日足の最後の日の終わり（2026-02〜07 は取っておく期間なので、その前で終える）"
+        default: "2025-12-25"
+      step:
+        description: "何営業日おきに見るか"
+        default: "3"
+
+concurrency:
+  group: stockbot-backtest
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUNBUFFERED: "1"
+  DAILY_KEY: backtest-history-v1-2026-12-17
+  WEEKLY_KEY: backtest-weekly-v1-2026-12-17
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+      - name: Restore the daily bars
+        id: daily
+        uses: actions/cache@v6
+        with:
+          path: bt/history.npz
+          key: ${{ env.DAILY_KEY }}
+      - name: Download the daily bars
+        if: steps.daily.outputs.cache-hit != 'true'
+        run: mkdir -p bt && python -m stockbot.backtest download bt/history.npz
+      - name: Restore the weekly bars
+        id: weekly
+        uses: actions/cache@v6
+        with:
+          path: bt/weekly.npz
+          key: ${{ env.WEEKLY_KEY }}
+      - name: Download the weekly bars
+        if: steps.weekly.outputs.cache-hit != 'true'
+        run: mkdir -p bt && python -m stockbot.backtest_sh weekly bt/weekly.npz
+
+  replay:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+      - uses: actions/cache/restore@v6
+        with:
+          path: bt/history.npz
+          key: ${{ env.DAILY_KEY }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: bt/weekly.npz
+          key: ${{ env.WEEKLY_KEY }}
+          fail-on-cache-miss: true
+      - name: Replay
+        run: |
+          mkdir -p part
+          python -m stockbot.backtest_sh run bt/history.npz bt/weekly.npz part/picks-${{ matrix.shard }}.csv.gz \
+            "${{ inputs.first_day }}" "${{ inputs.last_day }}" "${{ inputs.step }}" ${{ matrix.shard }} 8
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.shard }}
+          path: part/
+
+  combine:
+    needs: replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - name: Combine
+        run: python -m stockbot.backtest_sh combine out parts/*.csv.gz
+      - name: Save to the backtest-results branch
+        run: |
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          cp out/* /tmp/
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          git checkout -q -B backtest-results origin/backtest-results
+          cp /tmp/sh_picks.csv.gz /tmp/sh_pool.csv.gz .
+          printf "6通目（新天地流）: %s〜%s、%s営業日おき（%s）\n" "${{ inputs.first_day }}" "${{ inputs.last_day }}" "${{ inputs.step }}" "${{ github.sha }}" >> README.md
+          git add sh_picks.csv.gz sh_pool.csv.gz README.md
+          git commit -q -m "backtest (6通目): ${{ inputs.first_day }}..${{ inputs.last_day }} step ${{ inputs.step }}"
+          git push -q origin HEAD:backtest-results
