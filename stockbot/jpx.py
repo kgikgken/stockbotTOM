@@ -12,7 +12,13 @@ from typing import Callable, Optional
 import pandas as pd
 import requests
 
-LISTED_URL = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
+# 東証上場銘柄一覧（毎月第3営業日に前月末の分に差し替わる）。2026-12 時点で .xls から .xlsx に変わっていたので、
+# リンクはページから拾い、見つからなければ既知の URL を順に試す
+LISTED_PAGE = "https://www.jpx.co.jp/markets/statistics-equities/misc/01.html"
+LISTED_URLS = (
+    "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xlsx",
+    "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls",
+)
 EARNINGS_URL = "https://www.jpx.co.jp/listing/event-schedules/financial-announcement/index.html"
 HOST = "https://www.jpx.co.jp"
 UA = {"User-Agent": "stockbotTOM/1.0"}
@@ -25,6 +31,7 @@ UNIVERSE_COLS = ["ticker", "name", "sector", "industry_big", "market"]
 EARNINGS_COLS = ["code", "date", "name"]
 
 _XLSX_HREF_RE = re.compile(r'href="([^"]+\.xlsx)"')
+_LISTED_HREF_RE = re.compile(r'href="([^"]*data_j\.xlsx?)"')
 
 
 def _get(url: str, timeout: int = 60) -> bytes:
@@ -71,10 +78,29 @@ def universe_from_listed(raw: pd.DataFrame) -> pd.DataFrame:
     return df.sort_values("ticker").reset_index(drop=True)
 
 
-def fetch_universe(get: Optional[Getter] = None) -> pd.DataFrame:
-    content = (get or _get)(LISTED_URL)
-    raw = pd.read_excel(io.BytesIO(content), dtype={"コード": str})
-    return universe_from_listed(raw)
+def listed_urls(get: Getter) -> list[str]:
+    """上場銘柄一覧の Excel の URL の候補（ページのリンクを先に）。"""
+    urls: list[str] = []
+    try:
+        html = get(LISTED_PAGE).decode("utf-8", errors="replace")
+        for href in _LISTED_HREF_RE.findall(html):
+            urls.append(href if href.startswith("http") else HOST + href)
+    except Exception:
+        pass
+    return urls + [u for u in LISTED_URLS if u not in urls]
+
+
+def fetch_universe(get: Optional[Getter] = None, log=print) -> pd.DataFrame:
+    g = get or _get
+    last_error: Exception | None = None
+    for url in listed_urls(g):
+        try:
+            raw = pd.read_excel(io.BytesIO(g(url)), dtype={"コード": str})
+            return universe_from_listed(raw)
+        except Exception as e:
+            last_error = e
+            log(f"jpx: {url} を読めなかった: {e!r}"[:200])
+    raise ValueError(f"上場銘柄一覧を取れなかった: {last_error!r}")
 
 
 # ==========================================

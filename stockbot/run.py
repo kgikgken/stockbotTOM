@@ -123,6 +123,9 @@ def main() -> int:
         rec["market"] = report.market
         rec["sectors"] = [{"name": x["name"], "chg": round(x["chg"], 2)} for x in report.top3_sectors]
         coverage = n_f / n_u if n_u else 0.0
+        m = report.market
+        print(f"run: 地合い {m['score']}点（{m['label']}） 米国4指数の平均 {m.get('us_avg')}% VIX {m.get('vix')} "
+              f"米10年 {m.get('y10')}%")
         print(f"run: 株価を取れた銘柄 {n_f}/{n_u}（{coverage:.0%}）")
         if coverage < R["min_coverage"]:
             status = "stopped"
