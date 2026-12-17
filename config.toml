@@ -1,0 +1,97 @@
+# stockbotTOM の設定
+#
+# 数字を変えるときは PR を出す。PR を出すとお試し実行（LINE には送らない）が自動で動くので、
+# 文面と候補の数を確かめてからマージする。変えた理由は CLAUDE.md の「変更の記録」に一行書く。
+
+[paths]
+universe = "data/universe_jpx.csv"                    # 銘柄リスト（JPX の上場銘柄一覧から作る。週1回自動更新）
+earnings = "data/reference/earnings_schedule.csv"     # 決算発表予定日（JPX。毎回自動更新）
+credit = "data/reference/credit_jpx.csv"              # 信用残（データ源が無いので今は無い。あれば信用倍率で除外する）
+holidays = "data/reference/tse_holidays.csv"          # 東証の休業日（平日のみ）
+runs_dir = "data/runs"                                # 毎回の実行記録（送った文面・候補・地合い）
+picks = "data/picks.csv"                              # 配信した候補の一覧（答え合わせの元）
+outcomes = "data/outcomes.csv"                        # 答え合わせの結果
+
+[history]
+period = "4mo"            # 日報の銘柄ループで取る日足の長さ
+min_days = 60             # これより短い銘柄は判定しない
+tail = 100                # 取った日足のうち使う本数
+
+[filters]
+min_avg_turnover = 3e8    # 20日平均の売買代金（円）。これ未満は外す
+max_atr_ratio = 0.06      # ATR / 終値 がこれを超える（値動きが荒い）銘柄は外す
+max_atr_multiple = 1.8    # ATR が60日平均のこの倍数を超える銘柄は外す
+earnings_window_days = 3  # 決算発表日の前後この日数（暦日）は外す
+
+[pullback]
+rsi_min = 25
+rsi_max = 40
+ma_tol_base = 0.01        # 25日線からの距離の許容（±1%）
+# 値動きの大きい銘柄は許容を少し広げる（A: +0.3%、B: +0.1%）
+high_beta_a = ["6920.T", "8035.T", "6857.T", "4063.T", "6723.T", "7735.T", "6146.T"]
+high_beta_b = ["6976.T", "6762.T", "6758.T", "6954.T", "6645.T", "6923.T", "6594.T"]
+
+[volume]
+soldout_ratio = 0.4       # 当日の出来高が30日平均のこの割合未満なら「売り枯れ」
+spike_strong = 2.2        # 当日の出来高が30日平均のこの倍数を超えたら強いスパイク
+spike_weak = 1.5          # 5日平均の出来高が30日平均のこの倍数を超えたら軽いスパイク
+
+[lists]
+core_min_edge = 75        # Core（本命）になる Edge の下限
+watch_min_edge = 60       # Watch（注目）になる Edge の下限
+max_core = 4
+max_watch = 5
+max_short = 5
+
+[market]
+risk_off_threshold = 40   # 地合いスコアがこれ以下なら「弱め」
+risk_on_threshold = 60    # これ以上なら「やや強め」
+us_tickers = ["DIA", "QQQ", "IWM", "SOXX"]
+vix_ticker = "^VIX"
+tnx_ticker = "^TNX"
+vix_low = 15              # VIX がこれ未満なら +10 点
+vix_high = 25             # これを超えたら −20 点
+y10_low = 4.0             # 米10年金利（%）がこれ未満なら +5 点
+y10_high = 5.0            # これを超えたら −5 点
+
+[sectors]
+defensive = ["電気・ガス業", "食料品", "医薬品", "陸運業", "空運業", "小売業", "サービス業"]
+risk = ["情報・通信業", "電気機器", "機械", "精密機器", "非鉄金属", "金属製品", "証券、商品先物取引業", "その他金融業"]
+
+# TOPIX-17 業種別 ETF（NEXT FUNDS）。日報の「今日のTOPセクター」に使う
+[topix17]
+"1617.T" = "食品"
+"1618.T" = "エネルギー資源"
+"1619.T" = "建設・資材"
+"1620.T" = "素材・化学"
+"1621.T" = "医薬品"
+"1622.T" = "自動車・輸送機器"
+"1623.T" = "鉄鋼・非鉄金属"
+"1624.T" = "機械"
+"1625.T" = "電機・精密"
+"1626.T" = "IT・サービス他"
+"1627.T" = "電力・ガス"
+"1628.T" = "運輸・物流"
+"1629.T" = "商社・卸売"
+"1630.T" = "小売"
+"1631.T" = "銀行"
+"1632.T" = "金融（除く銀行）"
+"1633.T" = "不動産"
+
+[run]
+# 株価を取れた銘柄の割合がこれ未満なら、日報は送らず「停止」の一言だけ送る
+min_coverage = 0.8
+# 日足は引けの後（この時刻以降）にその日の分を使う。それより前に動いたら前の営業日までの足だけ使う
+close_cutoff = "16:00"
+# GitHub の定期実行は何時間も遅れることがある。Worker（Cloudflare）からの起動が最近あれば、
+# 定期実行はこの時間帯に動いたときだけ送る（予備）。最近なければ、遅れても送る。
+morning_window = ["05:00", "09:30"]
+worker_recent_days = 3
+# 通常の時間帯（これ以外の時刻に動いたら、日報の1通目に「遅れて実行」と書く）
+normal_window = ["06:00", "09:00"]
+# 答え合わせ: Core・Watch は IN目安に届いたら買い、目標・損切り・この営業日数のどれかで終わり
+hold_days = 20
+# ShortTerm はこの営業日数のうちに TP に届いたかを見る
+short_days = 3
+# 買えずに終わる（IN目安に届かない）とみなす営業日数
+fill_days = 5
