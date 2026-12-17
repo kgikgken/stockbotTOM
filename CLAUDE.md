@@ -96,6 +96,8 @@
   `backtest-results` に `sh_picks.csv.gz`・`sh_pool.csv.gz` を置く（`stockbot/backtest_sh.py`）。
 - 別の選び方（株価だけの4つ）の確かめ: `... /workflows/backtest_factors.yml/dispatches -f ref=main`。ルールは
   `docs/factor_test_plan.md`（結果を見る前に決めた。あとから変えない）。結果は `backtest-results` の `factor_*.csv`。
+- 思いつく限りの15個（大型株・配当・業種の乗り換え・買う時期）の確かめ: `... /workflows/backtest_ideas.yml/dispatches -f ref=main`。
+  ルールは `docs/ideas_plan_2026-12-17.md`（t値3以上などの厳しい目安）。結果は `backtest-results` の `ideas_*.csv`。
 - テスト: `pip install -r requirements.txt -c constraints.txt pytest==9.2.0 && python -m pytest tests -q`
 - 文面や判定を意図して変えたら、スナップショットを作り直す（差を確かめてから）:
   `UPDATE_SNAPSHOT=1 python -m pytest tests/test_snapshot.py`
