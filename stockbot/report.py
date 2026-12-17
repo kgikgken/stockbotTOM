@@ -158,10 +158,6 @@ def build_messages(
             msg2_lines.append(
                 f"   TP目安: {r['tp']}円 / SL目安: {r['sl']}円 / RR: {r['rr']:.2f}"
             )
-            if r.get("news_flag"):
-                msg2_lines.append(
-                    f"   News: {r['news_flag']}（score {r['news_score']}）"
-                )
             if r.get("sh_warn"):
                 msg2_lines.append(r["sh_warn"])
             msg2_lines.append("")
@@ -178,10 +174,6 @@ def build_messages(
             msg3_lines.append(
                 f"   Edge {r['entry_edge']} / IN目安: {r['entry_price']}円 / 現値: {r['price']}円"
             )
-            if r.get("news_flag"):
-                msg3_lines.append(
-                    f"   News: {r['news_flag']}（score {r['news_score']}）"
-                )
             if r.get("sh_warn"):
                 msg3_lines.append(r["sh_warn"])
             msg3_lines.append("")
@@ -199,10 +191,6 @@ def build_messages(
             msg4_lines.append(
                 f"   短期イメージ: {r['range_low']}〜{r['range_high']}円 / TP: {r['tp_short']}円 / 現値: {r['price']}円"
             )
-            if r.get("news_flag"):
-                msg4_lines.append(
-                    f"   News: {r['news_flag']}（score {r['news_score']}）"
-                )
             if r.get("sh_warn"):
                 msg4_lines.append(r["sh_warn"])
             msg4_lines.append("")
