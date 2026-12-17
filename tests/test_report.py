@@ -23,12 +23,12 @@ def _core(ticker):
 
 def _patch_market(monkeypatch):
     monkeypatch.setattr(pipeline, "calc_market_summary", lambda: {"score": 50, "label": "中立", "regime": "neutral"})
-    monkeypatch.setattr(pipeline, "fetch_topix17_moves", lambda: ([], "なし"))
+    monkeypatch.setattr(pipeline, "fetch_topix17_moves", lambda *a: ([], "なし"))
 
 
 def test_six_messages_with_warning_on_core(monkeypatch):
     _patch_market(monkeypatch)
-    monkeypatch.setattr(pipeline, "screen_all", lambda market, refs: ([_core("1111.T"), _core("2222.T")], [], [], {}))
+    monkeypatch.setattr(pipeline, "screen_all", lambda market, refs, cutoff=None: ([_core("1111.T"), _core("2222.T")], [], [], {}))
     result = {
         "candidates": [], "n_candidates": 0, "bottoms": [],
         "info": {
@@ -37,7 +37,7 @@ def test_six_messages_with_warning_on_core(monkeypatch):
         },
         "stages": {"天井圏": 1, "上昇中": 1}, "weekly_ok": True, "n_daily": 2, "n_weekly": 2, "errors": 0,
     }
-    monkeypatch.setattr(pipeline, "run_shintenchi", lambda extras: (result, ""))
+    monkeypatch.setattr(pipeline, "run_shintenchi", lambda extras, cutoff=None: (result, ""))
     msgs = pipeline.build_report(refs=_refs(), today="2026-12-18").messages
     assert len(msgs) == 6
     assert msgs[0].startswith("📅 2026-12-18 stockbotTOM 日報")
@@ -51,7 +51,7 @@ def test_six_messages_with_warning_on_core(monkeypatch):
 def test_shintenchi_failure_does_not_break_report(monkeypatch):
     _patch_market(monkeypatch)
     extras = {"liquid": {"1111.T": ("x", "y", None)}, "breadth": shintenchi.BreadthCollector()}
-    monkeypatch.setattr(pipeline, "screen_all", lambda market, refs: ([_core("1111.T")], [], [], extras))
+    monkeypatch.setattr(pipeline, "screen_all", lambda market, refs, cutoff=None: ([_core("1111.T")], [], [], extras))
 
     def boom(tickers, **kw):
         raise RuntimeError("yahoo down")

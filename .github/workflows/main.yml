@@ -1,34 +1,83 @@
 name: stockbot-scheduler
 
+# 日報を作って LINE に送る。
+# 起動は2通り:
+#   1. Cloudflare の Worker「stockbot-cron」が毎朝 8:27 に workflow_dispatch で起動する（本命。時刻どおり）
+#   2. GitHub の定期実行（予備。何時間も遅れることがある）
+# 同じ取引日向けの日報は1回しか送らない。休業日・遅れて来た予備の実行は stockbot/run.py が止める。
+# 動いたあと、記録（data/）をこのリポジトリにコミットする。
 on:
-  schedule:
-    # 平日 8:27 JST の 1 回だけ（2026-12-12 変更。当時は毎日 8:27 と 8:30 の 2 回）
-    - cron: "27 23 * * 0-4"
   workflow_dispatch:
+    inputs:
+      source:
+        description: "起動元（worker / manual）"
+        required: false
+        default: "manual"
+      token_expires:
+        description: "Worker のトークンの期限（Worker が渡す）"
+        required: false
+        default: ""
+      force:
+        description: "送信済み・休業日でも作って送る"
+        type: boolean
+        required: false
+        default: false
+  schedule:
+    # 平日 8:27 JST（予備）
+    - cron: "27 23 * * 0-4"
+
+concurrency:
+  group: stockbot-daily
+  cancel-in-progress: false
+
+permissions:
+  contents: write
 
 jobs:
   run-script:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          # pandas は当時の 2 系に固定（3 系は挙動が変わったため）
-          pip install yfinance "pandas<3" numpy requests
+          pip install -r requirements.txt -c constraints.txt
 
-      # 2026-12-12: 今の配信と同じ Worker（stockbot-worker）経由で LINE に送る
-      # （LINE のトークンは Worker 側。当時は secrets.LINE_TOKEN で一斉送信）
+      # LINE への送信は Worker（stockbot-worker）経由。LINE のトークンは Worker 側にある
       - name: Run main.py
         env:
           WORKER_URL: ${{ secrets.WORKER_URL }}
           WORKER_AUTH_TOKEN: ${{ secrets.WORKER_AUTH_TOKEN }}
+          SOURCE: ${{ github.event_name == 'schedule' && 'schedule' || inputs.source || 'manual' }}
+          TOKEN_EXPIRES: ${{ inputs.token_expires }}
+          FORCE: ${{ inputs.force && '1' || '' }}
         run: python main.py
+
+      - name: Save the records
+        if: always()
+        run: |
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then
+            echo "記録の変更なし"
+            exit 0
+          fi
+          git commit -q -m "run: $(TZ=Asia/Tokyo date +'%Y-%m-%d %H:%M') JST (${{ github.event_name }})"
+          for i in 1 2 3; do
+            if git pull -q --rebase -X theirs origin main && git push -q origin HEAD:main; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "記録を push できなかった"
+          exit 1

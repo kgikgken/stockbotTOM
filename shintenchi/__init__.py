@@ -18,7 +18,7 @@ X の「新天地(ラプラスの悪魔）」(@KLEn1Af4pHkb02B) が、有料メ�
    一文新値、ウェッジ、ブロードニング、放物線、急騰中の窓開け寄り。
 7. 地合い: ヒンデンブルグ・オーメン、騰落レシオ、新高値と新安値、225の25日線乖離率、VIX、売買代金。
 
-main.py からは BreadthCollector・compute_breadth・fetch_index・fetch_daily・fetch_weekly・screen・
+stockbot/pipeline.py（2026-12-17 までは main.py）からは BreadthCollector・compute_breadth・fetch_index・fetch_daily・fetch_weekly・screen・
 build_message・warning_line を使う。ネットワークを使うのは fetch_daily・fetch_weekly・fetch_index だけ。
 """
 from . import breadth, candles, common, daily, formations, scan, weekly

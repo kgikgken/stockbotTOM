@@ -1,0 +1,115 @@
+# stockbotTOM 運用メモ（このリポジトリで作業する Claude 向け）
+
+会話をまたいで記憶は残らないので、作業の前にこれを読む。状況は `data/runs/`（毎回の記録）と
+`data/outcomes.csv`（答え合わせ）、Actions のログで確かめる。
+
+## これは何か
+
+- 日本株の日報を毎朝 LINE に6通送るボット（ユーザー: kgikgken）。1〜5通目は 2025-11 版の押し目スクリーニング
+  （Core・Watch・ShortTerm・X用メモ）、6通目は「相場の一生チェック（新天地流）」（`docs/shintenchi.md`）。
+- 2026-12-12 に、リポジトリを 2025-11-26 版（main.py 1本）へ全部戻した。それより前のチャートパターン版・
+  口座シミュレーション・朝の戦略（AI）は外した（履歴とブランチ `archive/before-revert-2026-12-12` に残る）。
+- 2026-12-17 に、Claude が運用を続ける前提で作り替えた（下の「変更の記録」）。
+
+## 決まりごと（ユーザーとの約束）
+
+- **LINE に送る操作はユーザーの了承を得てから**（本番の手動実行・Worker の設定変更など）。確かめるだけなら
+  お試し実行（dryrun。送らない）を使う。
+- **判定の中身（条件・しきい値）を変えるときは、根拠を見せて了承を得てから。** 根拠は答え合わせ
+  （`python -m stockbot.outcomes`）や検証。過去の検証では、チャートの形だけのスクリーニングは指数
+  （TOPIX）に勝てなかった（2026-10 と 2026-12-11 の口座検証）。
+- 変更は PR で出す。PR を出すと `stockbot-dryrun` が自動で動く（テスト＋本番と同じ流れで送らない）。
+  ログの文面と件数を確かめてからマージする。
+- トークン・パスワードをチャットで尋ねない。秘密はユーザーが GitHub の Secrets・Cloudflare の Secret に入れる。
+- 投資の助言はしない（特定の銘柄の売買を勧めない）。
+- ユーザーへの返事は日本語・短く。次にやってもらう作業は、説明を省いて手順だけ書く。
+
+## 毎朝の流れ
+
+1. 8:27 JST、Cloudflare の Worker「stockbot-cron」が `main.yml` を workflow_dispatch で起動する
+   （inputs: `source=worker`、`token_expires`）。コードは `cloudflare/stockbot-cron.js` だが、動いているのは
+   ユーザーの Cloudflare にある写し（ここを直しても反映されない。直したらユーザーに貼り替えを頼む）。
+2. GitHub の定期実行（`27 23 * * 0-4`）は予備。何時間も遅れる（2026-12-14〜17 は 11〜17 時間遅れ、来ない日もあった）。
+3. `stockbot/run.py`: 送るかどうか決める → 参照データの更新 → 日報を作る → 株価が取れていなければ止める →
+   送る → 記録 → 答え合わせ。
+4. 記録（`data/`）をコミットする（`run: ...` のコミット）。
+
+### 送らない・止めるとき（`run.skip_reason` と `run.main`）
+
+- その取引日向けの日報を送信済み（`data/runs/<日付>.json` の status が sent）。
+- Worker からの起動で、今日が東証の休業日（`data/reference/tse_holidays.csv`、土日）。
+- GitHub の定期実行からの起動で、Worker の起動が3日以内にあり、5:00〜9:30 の外（遅れて来た予備）。
+  Worker の起動が3日以上ないとき（Worker が止まったとき）は、遅れても送る。
+- 株価を取れた銘柄が8割未満（Yahoo の不調）→ 日報は送らず「停止しました」の一言だけ（同じ日に1回だけ）。
+  日報を作る途中のエラーも同じ。どちらも Actions は失敗（赤）になる。
+- 日報の日付は「向けた取引日」。引けの後（16:00 以降）に動いたら翌営業日向けになり、1通目に
+  「遅れて実行。データは◯日の終値まで」と出る。取引時間中に動いても、未確定の今日の足は使わない。
+
+## ファイル
+
+| 場所 | 中身 |
+|---|---|
+| `main.py` | 入口だけ（`python main.py`） |
+| `config.toml` | しきい値・セクターの一覧・高βの一覧・TOPIX-17 ETF・実行の設定 |
+| `stockbot/run.py` | いつ送るか・止めるか・記録 |
+| `stockbot/pipeline.py` | 日報を作る流れ（新天地流の呼び出しもここ） |
+| `stockbot/screen.py` | 足切り・押し目のスコア・Core/Watch/ShortTerm（2025-11 版のまま） |
+| `stockbot/market.py` | 地合いスコア・TOPIX-17 の強いセクター |
+| `stockbot/report.py` | LINE の文面 |
+| `stockbot/notify.py` | 送信（`WORKER_URL` の Worker 経由。無ければ `LINE_TOKEN` で一斉送信） |
+| `stockbot/clock.py` | 日本時間・営業日・どの取引日向けか |
+| `stockbot/data.py`・`indicators.py` | 銘柄リスト・決算日の読み込み、株価の取得、指標 |
+| `stockbot/jpx.py`・`references.py` | JPX の上場銘柄一覧・決算発表予定日の取得と更新 |
+| `stockbot/record.py`・`outcomes.py` | 記録・候補の一覧・答え合わせ |
+| `shintenchi/` | 6通目（新天地流）。`docs/shintenchi.md` |
+| `data/universe_jpx.csv` | 銘柄リスト（JPX から7日ごとに自動更新） |
+| `data/reference/earnings_schedule.csv` | 決算発表予定日（毎回更新。直近1〜2か月分） |
+| `data/reference/tse_holidays.csv` | 東証の休業日（2030年まで） |
+| `data/reference/updated.json` | 参照データを最後に更新した日 |
+| `data/runs/<取引日>.json` | その日の記録（文面・候補・地合い・取れた銘柄数・送信結果） |
+| `data/runs/triggers.csv` | 起動のたびに1行（いつ・何から・どうしたか） |
+| `data/picks.csv`・`data/outcomes.csv` | 配信した候補と答え合わせ |
+| `cloudflare/stockbot-cron.js` | Worker のコード（写し） |
+
+答え合わせのルールは `stockbot/record.py` の先頭（IN目安の指値・目標・損切り・20営業日など。数字は `config.toml` の [run]）。
+
+## よく使う操作
+
+- お試し実行（送らない）: `gh api -X POST repos/kgikgken/stockbotTOM/actions/workflows/dryrun.yml/dispatches -f ref=main`
+- 本番を手で動かす（**ユーザーの了承が要る**）: `... /workflows/main.yml/dispatches -f ref=main -f 'inputs[source]=manual'`
+  （送信済みなら送らない。送り直すときは `-f 'inputs[force]=true'`）
+- 実行の一覧とログ: `gh api 'repos/kgikgken/stockbotTOM/actions/runs?per_page=10'`、
+  `gh api repos/kgikgken/stockbotTOM/actions/jobs/<job_id>/logs`（ジョブが終わってから読める）
+- 答え合わせのまとめ: `python -m stockbot.outcomes`
+- テスト: `pip install -r requirements.txt -c constraints.txt pytest==9.2.0 && python -m pytest tests -q`
+- 文面や判定を意図して変えたら、スナップショットを作り直す（差を確かめてから）:
+  `UPDATE_SNAPSHOT=1 python -m pytest tests/test_snapshot.py`
+- この作業環境からは Yahoo・JPX に届かない。実データで確かめるのは dryrun（GitHub Actions）で。
+
+## 時々やること
+
+- **東証の休業日の表**は 2030 年まで。日報に「⚠️ 東証の休業日の表を…」が出たら `scripts/make_tse_holidays.py` で伸ばす。
+- **Worker のトークンの期限**: 14日前から日報の1通目に警告が出る。ユーザーに作り直しを頼む（GitHub → Settings →
+  Developer settings → Fine-grained tokens、stockbotTOM だけ、Actions: Read and write → Cloudflare の Worker の
+  Secret `GH_TOKEN` を差し替え）。
+- **ライブラリ**は本番で動いた版に固定（`requirements.txt`・`constraints.txt`）。上げるときは PR の dryrun で確かめる。
+  yfinance は仕様がよく変わる（ニュースの形が変わって、ニュース判定が常に0点になっていた）。
+
+## 知っておくこと
+
+- 株価は yfinance だけ（ユーザーの方針。J-Quants は使わない）。
+- 信用残のデータは無い（`passes_credit_risk` は何もしない）。
+- 決算日は JPX の決算発表予定日。載っていない会社は除外されない。発表日の前後3日（暦日）を外す。
+- 1〜5通目の判定は 2025-11 版のまま。RSI は単純移動平均の計算で、チャートアプリの Wilder 式とは値がずれる。
+- 地合いスコアは 2026-12-17 の修正まで、ほぼ毎日「やや強め・攻め寄り」だった（記録を見比べるときの注意）。
+- `WORKER_AUTH_TOKEN` の Secret は空（Worker は認証なしで受けている）。
+- Artifact のダウンロードは、この作業環境のプロキシで失敗しやすい。ログは REST で読む。
+
+## 変更の記録
+
+- 2026-12-17: `stockbot/` パッケージに分割（分割前の main.py と同じ文面になることを保存データ＋合成データで確認）。
+  地合いスコアを修正（VIX・米10年金利を前日比ではなく水準で見る）。ニュース判定を外した（yfinance のニュースは
+  英語で形も変わり、常に0点だった）。銘柄リストと決算発表予定日を JPX から自動更新。記録・答え合わせ・
+  取得不足での停止・Cloudflare からの起動・休業日と送信済みの判定・ライブラリの固定を追加。
+- 2026-12-12: 6通目（相場の一生チェック・新天地流）を追加。お試し実行（dryrun）を追加。
+- 2026-12-12: 2025-11-26 版に全部戻した（送信は今と同じ Worker 経由、平日 8:27 の1回）。
