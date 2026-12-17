@@ -90,6 +90,7 @@ def main() -> int:
         print(f"run: 送らない（{reason}）")
         record.log_trigger(now, source, target, "skip", reason)
         return 0
+    # お試し実行は起動の記録に残さない（本番の判定に使うので）
 
     rec = {
         "target": target.isoformat(), "data_date": d_date.isoformat(),
@@ -166,7 +167,8 @@ def main() -> int:
 
     rec["finished"] = jst_now().strftime("%Y-%m-%d %H:%M:%S")
     record.save_record(rec)
-    record.log_trigger(now, source, target, rec["status"], rec.get("stop_reason", ""))
+    if not dry:
+        record.log_trigger(now, source, target, rec["status"], rec.get("stop_reason", ""))
 
     # 候補の一覧と答え合わせ（日報を作れたときだけ）
     if status == "ready" and report is not None:

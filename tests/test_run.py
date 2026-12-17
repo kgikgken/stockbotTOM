@@ -145,7 +145,9 @@ def test_dry_run_does_not_send(env, monkeypatch):
     assert run.main() == 0
     assert env["sent"] == []
     assert (env["dir"] / "line_message.txt").read_text(encoding="utf-8").count("===== MESSAGE") == 6
-    assert rec(env, "2026-12-21")["status"] == "dry_run"
+    assert rec(env, "2026-12-21.dryrun")["status"] == "dry_run"
+    assert not (env["dir"] / "runs" / "2026-12-21.json").exists()
+    assert not (env["dir"] / "runs" / "triggers.csv").exists()
 
 
 def test_token_note():

@@ -102,7 +102,10 @@ def _clean(o):
 
 
 def save_record(rec: dict) -> Path:
+    """お試し実行の記録は <日付>.dryrun.json に書く（本番の記録・送信済みの判定に混ざらないように）。"""
     p = record_path(date.fromisoformat(rec["target"]))
+    if rec.get("dry_run"):
+        p = p.with_name(p.stem + ".dryrun.json")
     text = json.dumps(_clean(rec), ensure_ascii=False, indent=1, default=_json_default, allow_nan=False)
     p.write_text(text + "\n", encoding="utf-8")
     return p
