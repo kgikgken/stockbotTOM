@@ -27,7 +27,7 @@ KEEP_DAYS = 90          # 騰落を数えるために残す日数
 
 
 class BreadthCollector:
-    """main.py の銘柄ループで、取れた日足を1本ずつ渡してもらう。"""
+    """日報の銘柄ループ（stockbot/screen.py）で、取れた日足を1本ずつ渡してもらう。"""
 
     def __init__(self) -> None:
         self.closes: Dict[str, pd.Series] = {}

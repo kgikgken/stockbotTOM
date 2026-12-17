@@ -1,7 +1,7 @@
 # 相場の一生チェック（新天地流）
 
 日報の6通目と、本命・注目・短期の候補に付く「⚠ 新天地流」の一行のもとになる判定のまとめ。
-コードは `shintenchi/`、テストは `tests/test_shintenchi.py`・`tests/test_patterns.py`・`tests/test_main_messages.py`。
+コードは `shintenchi/`、テストは `tests/test_shintenchi.py`・`tests/test_patterns.py`・`tests/test_report.py`。日報への組み込みは `stockbot/pipeline.py`（run_shintenchi）。
 
 ## 誰の、どんな見方か
 

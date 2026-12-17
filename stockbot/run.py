@@ -1,10 +1,34 @@
-"""実行の入口（python main.py）。"""
+"""実行の入口（python main.py）。
+
+流れ: 送るかどうか決める → 参照データ（銘柄リスト・決算日）の更新 → 日報を作る →
+株価が取れていなければ止める → 送る → 記録と答え合わせ。
+
+環境変数（GitHub Actions のワークフローが渡す）
+- SOURCE        … 何から起動されたか: worker（Cloudflare の定時起動）/ schedule（GitHub の定期実行）/ manual
+- TOKEN_EXPIRES … Worker が使う GitHub のトークンの期限（Worker が渡す）
+- DRY_RUN=1     … お試し実行。LINE に送らず文面を表示する（記録はコミットされない）
+- FORCE=1       … 送信済み・休業日などの判定をせずに作って送る（手で送り直すとき）
+"""
 from __future__ import annotations
 
 import os
+import traceback
+from datetime import datetime, timedelta
 
+from . import record
+from .clock import data_date, holidays_cover, in_window, is_trading_day, jst_now, target_session
+from .config import CFG
 from .notify import send_line
 from .pipeline import build_report
+from .references import refresh
+from .report import build_stop_notice
+
+R = CFG["run"]
+TOKEN_WARN_DAYS = 14
+
+
+def flag(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() not in ("", "0", "false", "no")
 
 
 def write_debug_files(messages: list[str]) -> None:
@@ -15,25 +39,144 @@ def write_debug_files(messages: list[str]) -> None:
                 f.write(f"===== MESSAGE {i} =====\n")
                 f.write(m)
                 f.write("\n\n")
-        # X用だけ別ファイル
-        with open("x_posts.txt", "w", encoding="utf-8") as f:
-            f.write(messages[4])
+        if len(messages) >= 5:
+            # X用だけ別ファイル
+            with open("x_posts.txt", "w", encoding="utf-8") as f:
+                f.write(messages[4])
     except Exception:
         pass
 
 
+def skip_reason(now: datetime, source: str, target, force: bool) -> str:
+    """送らない理由（送るなら空文字）。"""
+    if force:
+        return ""
+    rec = record.load_record(target)
+    if rec and rec.get("status") == "sent":
+        return f"{target} 向けの日報は送信済み"
+    today = now.date()
+    if source == "worker" and not is_trading_day(today):
+        return "東証の休業日"
+    if source == "schedule" and record.worker_recent(now, R["worker_recent_days"]):
+        if not (is_trading_day(today) and in_window(now, R["morning_window"])):
+            return "Worker から起動しているので、時間外に来た GitHub の定期実行では送らない"
+    return ""
+
+
+def token_note(expires: str, now: datetime) -> str:
+    """Worker のトークンの期限が近ければ、1通目に出す一行。"""
+    try:
+        exp = datetime.strptime(expires.strip()[:10], "%Y-%m-%d").date()
+    except Exception:
+        return ""
+    days = (exp - now.date()).days
+    if days > TOKEN_WARN_DAYS:
+        return ""
+    return f"⚠️ 朝の起動に使う GitHub のトークンが {exp:%m/%d} に期限切れになります（作り直しが必要）"
+
+
 def main() -> int:
-    report = build_report()
-    messages = report.messages
+    now = jst_now()
+    dry = flag("DRY_RUN")
+    force = flag("FORCE") or dry
+    source = os.getenv("SOURCE", "").strip() or "manual"
+    d_date = data_date(now)
+    target = target_session(now)
+    print(f"run: {now:%Y-%m-%d %H:%M} JST / 起動元 {source} / 日足 {d_date} まで / 日報の日付 {target}"
+          f"{' / お試し' if dry else ''}{' / 強制' if force and not dry else ''}")
+
+    reason = skip_reason(now, source, target, force)
+    if reason:
+        print(f"run: 送らない（{reason}）")
+        record.log_trigger(now, source, target, "skip", reason)
+        return 0
+
+    rec = {
+        "target": target.isoformat(), "data_date": d_date.isoformat(),
+        "started": now.strftime("%Y-%m-%d %H:%M:%S"), "source": source, "dry_run": dry,
+        "token_expires": os.getenv("TOKEN_EXPIRES", "").strip(),
+    }
+    prev = record.load_record(target) or {}
+
+    # 参照データ（銘柄リスト・決算日）。失敗しても前のファイルで続ける
+    try:
+        rec["references"] = refresh(now.date())
+    except Exception as e:
+        rec["references"] = {"error": repr(e)[:200]}
+        traceback.print_exc()
+
+    notes = []
+    if not in_window(now, R["normal_window"]):
+        notes.append(f"（{now:%m/%d %H:%M} に遅れて実行。データは {d_date:%m/%d} の終値まで）")
+    tn = token_note(rec["token_expires"], now)
+    if tn:
+        notes.append(tn)
+    if not holidays_cover(now.date() + timedelta(days=60)):
+        notes.append("⚠️ 東証の休業日の表を来年分まで伸ばす必要があります")
+
+    report = None
+    try:
+        report = build_report(today=target.isoformat(), header_note="\n".join(notes), cutoff=d_date)
+        n_u, n_f = report.extras.get("n_universe", 0), report.extras.get("n_fetched", 0)
+        rec["coverage"] = {"universe": n_u, "fetched": n_f, "liquid": len(report.extras.get("liquid", {}))}
+        rec["market"] = report.market
+        rec["sectors"] = [{"name": x["name"], "chg": round(x["chg"], 2)} for x in report.top3_sectors]
+        coverage = n_f / n_u if n_u else 0.0
+        print(f"run: 株価を取れた銘柄 {n_f}/{n_u}（{coverage:.0%}）")
+        if coverage < R["min_coverage"]:
+            status = "stopped"
+            reason = f"株価を取れた銘柄が少ない（{n_f:,}/{n_u:,}）。Yahoo の不調の可能性"
+        else:
+            status = "ready"
+    except Exception as e:
+        traceback.print_exc()
+        status = "error"
+        reason = f"日報を作る途中でエラー（{type(e).__name__}）"
+        rec["error"] = repr(e)[:500]
+
+    if status == "ready":
+        messages = report.messages
+        rec["lists"] = record.compact_lists(report)
+    else:
+        rec["stop_reason"] = reason
+        messages = [build_stop_notice(target.isoformat(), reason)]
+        if prev.get("notice_sent") and not dry:
+            print("run: 停止のお知らせは送信済みなので、もう送らない")
+            messages = []
+    rec["messages"] = messages
     write_debug_files(messages)
 
-    # お試し実行（DRY_RUN=1）: LINE には送らず、文面を表示するだけ
-    if os.getenv("DRY_RUN", "").strip() not in ("", "0"):
+    if dry:
         print("DRY_RUN のため LINE には送りません。")
         for i, m in enumerate(messages, 1):
             print(f"\n===== MESSAGE {i} =====")
             print(m)
-        return 0
+        rec["status"] = "dry_run" if status == "ready" else f"dry_run_{status}"
+    elif messages:
+        res = send_line(messages)
+        rec["send"] = res
+        if status == "ready":
+            rec["status"] = "sent" if res["ok"] else "send_failed"
+        else:
+            rec["status"] = status
+            rec["notice_sent"] = bool(res["ok"])
+    else:
+        rec["status"] = status
+        rec["notice_sent"] = True
 
-    send_line(messages)
-    return 0
+    rec["finished"] = jst_now().strftime("%Y-%m-%d %H:%M:%S")
+    record.save_record(rec)
+    record.log_trigger(now, source, target, rec["status"], rec.get("stop_reason", ""))
+
+    # 候補の一覧と答え合わせ（日報を作れたときだけ）
+    if status == "ready" and report is not None:
+        try:
+            if rec["status"] in ("sent", "dry_run"):
+                record.save_picks(record.picks_from_lists(rec["lists"], target))
+            out = record.update_outcomes(report.extras.get("frames", {}), d_date)
+            print(record.summarize(out))
+        except Exception:
+            traceback.print_exc()
+
+    print(f"run: 結果 {rec['status']}")
+    return 0 if rec["status"] in ("sent", "dry_run") else 1

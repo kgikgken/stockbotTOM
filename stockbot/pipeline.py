@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import shintenchi
 
 from .clock import jst_now
-from .data import load_credit, load_earnings, load_universe
+from .data import load_credit, load_earnings, load_universe, trim_to
 from .market import calc_market_summary, decide_risk_regime_action, fetch_topix17_moves
 from .report import build_messages
 from .screen import Refs, screen_all
@@ -37,20 +37,34 @@ def load_refs() -> Refs:
 # 相場の一生チェック（新天地流）
 # ==========================================
 
-def run_shintenchi(extras: dict) -> tuple[dict | None, str]:
-    """新天地流の判定。失敗しても日報の他の部分は止めない。"""
+def _jp(ticker: str) -> bool:
+    return ticker.endswith(".T") or ticker == "^N225"
+
+
+def run_shintenchi(extras: dict, cutoff=None) -> tuple[dict | None, str]:
+    """新天地流の判定。失敗しても日報の他の部分は止めない。
+
+    cutoff を渡すと、日本株・日経平均の日足はその日までに切る（取引時間中に動いたときの未確定の足を使わない）。
+    """
     try:
         liquid = extras.get("liquid", {})
         tickers = list(liquid.keys())
         # 日報の銘柄ループは4か月分だけなので、52週高値や75日線に使う1年分の日足は別にまとめて取る
         daily_1y = shintenchi.fetch_daily(tickers)
+        if cutoff is not None:
+            daily_1y = {t: trim_to(df, cutoff) for t, df in daily_1y.items()}
         daily = {t: (name, sector, daily_1y.get(t, df)) for t, (name, sector, df) in liquid.items()}
+        fetch_index = shintenchi.fetch_index
+        if cutoff is not None:
+            def fetch_index(t, _f=shintenchi.fetch_index):
+                df = _f(t)
+                return trim_to(df, cutoff) if _jp(t) else df
         breadth = {}
         try:
             collector = extras["breadth"]
             for t, df in daily_1y.items():
                 collector.add_long(t, df)
-            breadth = shintenchi.compute_breadth(collector, shintenchi.fetch_index)
+            breadth = shintenchi.compute_breadth(collector, fetch_index)
         except Exception:
             traceback.print_exc()
         weekly = shintenchi.fetch_weekly(tickers)
@@ -74,7 +88,9 @@ def run_shintenchi(extras: dict) -> tuple[dict | None, str]:
         return None, repr(e)
 
 
-def build_report(refs: Refs | None = None, today: str | None = None, header_note: str = "") -> Report:
+def build_report(refs: Refs | None = None, today: str | None = None, header_note: str = "",
+                 cutoff=None) -> Report:
+    """日報を作る。today は日報の日付（向けた取引日）、cutoff は使う日足の最後の日。"""
     if refs is None:
         refs = load_refs()
     if today is None:
@@ -82,11 +98,11 @@ def build_report(refs: Refs | None = None, today: str | None = None, header_note
 
     market = calc_market_summary()
     risk_cfg = decide_risk_regime_action(market)
-    core, watch, short_rows, extras = screen_all(market, refs)
-    top3_sectors, top_sector_name = fetch_topix17_moves()
+    core, watch, short_rows, extras = screen_all(market, refs, cutoff)
+    top3_sectors, top_sector_name = fetch_topix17_moves(cutoff)
 
     # 新天地流: 本命・注目・短期の候補に、右側の局面や売り抜けの形があれば一行添える
-    sh_result, sh_error = run_shintenchi(extras)
+    sh_result, sh_error = run_shintenchi(extras, cutoff)
     sh_info = sh_result["info"] if sh_result else {}
     for r in core + watch + short_rows:
         r["sh_warn"] = shintenchi.warning_line(sh_info.get(r["ticker"]))

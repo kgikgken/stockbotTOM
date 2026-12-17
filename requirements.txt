@@ -1,4 +1,8 @@
-requests
-pandas
-numpy
-yfinance
+# 本番で動いている版に固定（2026-12-16 の実行と同じ）。上げるときは PR のお試し実行で確かめてから
+yfinance==1.8.0
+pandas==2.3.3
+numpy==2.4.6
+requests==2.34.2
+# JPX の上場銘柄一覧（.xls）と決算発表予定日（.xlsx）を読む
+xlrd==2.0.2
+openpyxl==3.1.5
