@@ -94,6 +94,8 @@
 - 6通目（新天地流）の過去の答え合わせ: `... /workflows/backtest_sh.yml/dispatches -f ref=main`。本番と同じ範囲の日足（1年）・
   週足（10年。途中の週は日足から作る）を作って `shintenchi.screen` をそのまま呼ぶ。8組に分けて同時に動かし、
   `backtest-results` に `sh_picks.csv.gz`・`sh_pool.csv.gz` を置く（`stockbot/backtest_sh.py`）。
+- 別の選び方（株価だけの4つ）の確かめ: `... /workflows/backtest_factors.yml/dispatches -f ref=main`。ルールは
+  `docs/factor_test_plan.md`（結果を見る前に決めた。あとから変えない）。結果は `backtest-results` の `factor_*.csv`。
 - テスト: `pip install -r requirements.txt -c constraints.txt pytest==9.2.0 && python -m pytest tests -q`
 - 文面や判定を意図して変えたら、スナップショットを作り直す（差を確かめてから）:
   `UPDATE_SNAPSHOT=1 python -m pytest tests/test_snapshot.py`
