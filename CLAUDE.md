@@ -64,6 +64,7 @@
 | `stockbot/jpx.py`・`references.py` | JPX の上場銘柄一覧・決算発表予定日の取得と更新 |
 | `stockbot/record.py`・`outcomes.py` | 記録・候補の一覧・答え合わせ |
 | `stockbot/backtest.py` | 過去の答え合わせ（`.github/workflows/backtest.yml`） |
+| `stockbot/backtest_sh.py` | 6通目の過去の答え合わせ（`.github/workflows/backtest_sh.yml`） |
 | `shintenchi/` | 6通目（新天地流）。`docs/shintenchi.md` |
 | `data/universe_jpx.csv` | 銘柄リスト（JPX から7日ごとに自動更新） |
 | `data/reference/earnings_schedule.csv` | 決算発表予定日（毎回更新。直近1〜2か月分） |
@@ -90,6 +91,9 @@
   今の判定を過去の毎日に当てはめ、結果をブランチ `backtest-results` に置く（`git show origin/backtest-results:picks.csv.gz`）。
   判定は本番と同じ（`tests/test_backtest.py` で screen_all と同じ候補になることを確かめている）。決算の除外なし・
   今の銘柄リストだけ（上場廃止の銘柄は入らない）。2026-02〜07 は取っておく期間なので使わない。
+- 6通目（新天地流）の過去の答え合わせ: `... /workflows/backtest_sh.yml/dispatches -f ref=main`。本番と同じ範囲の日足（1年）・
+  週足（10年。途中の週は日足から作る）を作って `shintenchi.screen` をそのまま呼ぶ。8組に分けて同時に動かし、
+  `backtest-results` に `sh_picks.csv.gz`・`sh_pool.csv.gz` を置く（`stockbot/backtest_sh.py`）。
 - テスト: `pip install -r requirements.txt -c constraints.txt pytest==9.2.0 && python -m pytest tests -q`
 - 文面や判定を意図して変えたら、スナップショットを作り直す（差を確かめてから）:
   `UPDATE_SNAPSHOT=1 python -m pytest tests/test_snapshot.py`
