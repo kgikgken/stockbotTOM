@@ -2,3 +2,5 @@ __pycache__/
 .pytest_cache/
 line_message.txt
 x_posts.txt
+# お試し実行の記録（本番の記録と混ぜない）
+data/runs/*.dryrun.json

@@ -291,9 +291,16 @@ def evaluate_pick(pick: dict, bars: pd.DataFrame, hold_days: int, fill_days: int
     return out
 
 
-def update_outcomes(frames: dict, checked: date) -> pd.DataFrame:
-    """配信した候補を、取った日足で答え合わせし直す。終わった結果は日足が取れなくなっても残す。"""
+def update_outcomes(frames: dict, checked: date, extra_picks: list[dict] | None = None,
+                    save: bool = True) -> pd.DataFrame:
+    """配信した候補を、取った日足で答え合わせし直す。終わった結果は日足が取れなくなっても残す。
+
+    お試し実行は save=False（ファイルは変えない）。extra_picks はまだ保存していない今回の候補。
+    """
     picks = load_picks()
+    if extra_picks:
+        extra = pd.DataFrame(extra_picks, columns=PICK_COLS).astype(str)
+        picks = pd.concat([picks[~picks["date"].isin(set(extra["date"]))], extra], ignore_index=True)
     p = path("outcomes")
     old = pd.read_csv(p, dtype=str).fillna("") if p.exists() else pd.DataFrame(columns=OUTCOME_COLS)
     old_final = {(r["date"], r["list"], r["ticker"]): r for r in old.to_dict("records") if r["status"] in FINAL}
@@ -313,7 +320,8 @@ def update_outcomes(frames: dict, checked: date) -> pd.DataFrame:
         rows.append({**{k: pk[k] for k in ("date", "list", "ticker", "name", "entry", "tp", "sl")},
                      **res, "checked": checked.isoformat()})
     df = pd.DataFrame(rows, columns=OUTCOME_COLS)
-    df.to_csv(p, index=False, encoding="utf-8", lineterminator="\n")
+    if save:
+        df.to_csv(p, index=False, encoding="utf-8", lineterminator="\n")
     return df
 
 

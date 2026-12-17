@@ -148,6 +148,7 @@ def test_dry_run_does_not_send(env, monkeypatch):
     assert rec(env, "2026-12-21.dryrun")["status"] == "dry_run"
     assert not (env["dir"] / "runs" / "2026-12-21.json").exists()
     assert not (env["dir"] / "runs" / "triggers.csv").exists()
+    assert not (env["dir"] / "picks.csv").exists() and not (env["dir"] / "outcomes.csv").exists()
 
 
 def test_token_note():

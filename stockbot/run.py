@@ -173,12 +173,17 @@ def main() -> int:
     if not dry:
         record.log_trigger(now, source, target, rec["status"], rec.get("stop_reason", ""))
 
-    # 候補の一覧と答え合わせ（日報を作れたときだけ）
+    # 候補の一覧と答え合わせ（日報を作れたときだけ）。お試し実行はファイルを変えずに表示だけ
     if status == "ready" and report is not None:
         try:
-            if rec["status"] in ("sent", "dry_run"):
-                record.save_picks(record.picks_from_lists(rec["lists"], target))
-            out = record.update_outcomes(report.extras.get("frames", {}), d_date)
+            frames = report.extras.get("frames", {})
+            picks = record.picks_from_lists(rec["lists"], target)
+            if dry:
+                out = record.update_outcomes(frames, d_date, extra_picks=picks, save=False)
+            else:
+                if rec["status"] == "sent":
+                    record.save_picks(picks)
+                out = record.update_outcomes(frames, d_date)
             print(record.summarize(out))
         except Exception:
             traceback.print_exc()

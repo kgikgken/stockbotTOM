@@ -22,6 +22,11 @@ on:
         type: boolean
         required: false
         default: false
+      dry_run:
+        description: "お試し（LINE には送らない。銘柄リスト・決算日の更新だけコミットする）"
+        type: boolean
+        required: false
+        default: false
   schedule:
     # 平日 8:27 JST（予備）
     - cron: "27 23 * * 0-4"
@@ -55,11 +60,13 @@ jobs:
       # LINE への送信は Worker（stockbot-worker）経由。LINE のトークンは Worker 側にある
       - name: Run main.py
         env:
-          WORKER_URL: ${{ secrets.WORKER_URL }}
-          WORKER_AUTH_TOKEN: ${{ secrets.WORKER_AUTH_TOKEN }}
+          # お試しのときは送り先を渡さない（間違っても送られないように）
+          WORKER_URL: ${{ !inputs.dry_run && secrets.WORKER_URL || '' }}
+          WORKER_AUTH_TOKEN: ${{ !inputs.dry_run && secrets.WORKER_AUTH_TOKEN || '' }}
           SOURCE: ${{ github.event_name == 'schedule' && 'schedule' || inputs.source || 'manual' }}
           TOKEN_EXPIRES: ${{ inputs.token_expires }}
           FORCE: ${{ inputs.force && '1' || '' }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
         run: python main.py
 
       - name: Save the records

@@ -76,6 +76,8 @@
 ## よく使う操作
 
 - お試し実行（送らない）: `gh api -X POST repos/kgikgken/stockbotTOM/actions/workflows/dryrun.yml/dispatches -f ref=main`
+- 本番のワークフローを送らずに通す（記録のコミットまで確かめる。銘柄リスト・決算日の更新はコミットされる）:
+  `... /workflows/main.yml/dispatches -f ref=main -f 'inputs[dry_run]=true'`
 - 本番を手で動かす（**ユーザーの了承が要る**）: `... /workflows/main.yml/dispatches -f ref=main -f 'inputs[source]=manual'`
   （送信済みなら送らない。送り直すときは `-f 'inputs[force]=true'`）
 - 実行の一覧とログ: `gh api 'repos/kgikgken/stockbotTOM/actions/runs?per_page=10'`、
