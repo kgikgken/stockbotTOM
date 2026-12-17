@@ -1,3 +1,4 @@
 過去の答え合わせの結果（2017-04-03〜2025-12-25、b132d33）
 6通目（新天地流）: 2018-01-04〜2025-12-25、3営業日おき（e9d242e0da8746589056c214d510fc8c968bf19a）
 出口のルール違い: exits.csv.gz（195f41ddaaef12d596e5e6e121e4898ba8fb5c7f）
+別の選び方（docs/factor_test_plan.md）: factor_*.csv（07f0ab3aa52770a16ebd770e64a9507f6d0edfe7）
