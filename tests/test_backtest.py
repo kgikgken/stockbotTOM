@@ -109,3 +109,42 @@ def test_evaluate_matches_record_rules():
         if st in ("目標到達", "損切り", "期限"):
             assert round((ex / fill - 1) * 100, 2) == want["ret_pct"]
             assert bars.index[fi].strftime("%Y-%m-%d") == want["fill_date"]
+
+
+def test_break_even_exit():
+    from stockbot.backtest_exits import ST_BE, evaluate_be
+    # 寄りで100で買い、3日続けて買値より上で引け、4日目に買値まで下げる
+    o = np.array([100.0, 101, 102, 103, 101])
+    h = np.array([101.0, 103, 104, 105, 102])
+    l = np.array([99.5, 100.5, 101, 102, 99])
+    c = np.array([100.5, 102, 103, 104, 100])
+    st, fi, fill, ei, ex = evaluate_be(o, h, l, c, 0, np.nan, 120, 95, True, 20, 5, 3)
+    assert (st, ei, ex) == (ST_BE, 4, 100.0)
+    # 同じ値動きでも、今のルール（be なし）なら損切り（95）に届かず続く
+    st0, *_ = evaluate_be(o, h, l, c, 0, np.nan, 120, 95, True, 20, 5, 0)
+    assert st0 == "途中"
+    # 2日しか続かなければ上げない
+    c2 = np.array([100.5, 102, 99.8, 104, 100])
+    st2, *_ = evaluate_be(o, h, l, c2, 0, np.nan, 120, 95, True, 20, 5, 3)
+    assert st2 == "途中"
+    # 窓を開けて買値より下に始まったら寄りで売る
+    o3 = o.copy(); o3[4] = 98.0
+    l3 = l.copy(); l3[4] = 97.0
+    st3, _, _, _, ex3 = evaluate_be(o3, h, l3, c, 0, np.nan, 120, 95, True, 20, 5, 3)
+    assert (st3, ex3) == (ST_BE, 98.0)
+
+
+def test_break_even_off_equals_the_current_rule():
+    from stockbot.backtest_exits import evaluate_be
+    r = np.random.default_rng(9)
+    for k in range(300):
+        n = int(r.integers(1, 30))
+        c = 1000 * np.exp(np.cumsum(r.normal(0, 0.03, n)))
+        o = c * (1 + r.normal(0, 0.01, n))
+        hi = np.maximum(o, c) * (1 + np.abs(r.normal(0, 0.02, n)))
+        lo = np.minimum(o, c) * (1 - np.abs(r.normal(0, 0.02, n)))
+        market = k % 2 == 1
+        entry = np.nan if market else float(np.floor(c[0] * r.uniform(0.95, 1.02)))
+        tp, sl = float(np.floor(c[0] * 1.06)), float(np.floor(c[0] * 0.95))
+        assert evaluate_be(o, hi, lo, c, 0, entry, tp, sl, market, 20, 5, 0) == \
+            backtest.evaluate(o, hi, lo, c, 0, entry, tp, sl, market, 20, 5)
