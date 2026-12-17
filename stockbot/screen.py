@@ -12,7 +12,7 @@ import pandas as pd
 import shintenchi
 
 from .config import CFG
-from .data import fetch_history
+from .data import HISTORY_BATCH, fetch_histories, fetch_history
 from .indicators import safe_float
 from .market import calc_final_rank, calc_market_fit, calc_theme_score
 
@@ -501,13 +501,18 @@ def screen_all(market: dict, refs: Refs, cutoff=None) -> tuple[list[dict], list[
     n_fetched = 0
     frames: dict = {}
 
+    # 日足はまとめて先に取る（config の history.batch が 0 なら、2025-11 版のとおり1銘柄ずつ取る）
+    histories = None
+    if HISTORY_BATCH:
+        histories = fetch_histories(refs.universe["ticker"].astype(str).tolist(), cutoff)
+
     for _, row in refs.universe.iterrows():
         ticker = row["ticker"]
         name = row["name"]
         sector = row["sector"]
         n_universe += 1
 
-        df = fetch_history(ticker, cutoff)
+        df = histories.get(ticker) if histories is not None else fetch_history(ticker, cutoff)
         if df is None:
             continue
         n_fetched += 1

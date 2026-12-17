@@ -18,6 +18,10 @@ on:
       - "data/reference/**"
       - ".github/workflows/**"
 
+env:
+  # ログに出る時刻を、その行を書いた時刻にする（どこに時間がかかったか分かるように）
+  PYTHONUNBUFFERED: "1"
+
 jobs:
   dryrun:
     runs-on: ubuntu-latest
