@@ -68,10 +68,12 @@ def _single(t, period, interval):
     return df
 
 
-def _batch(tickers, interval):
+def _batch(tickers, period, interval):
     parts = {}
     for t in tickers:
         d = STOCKS[t]
+        if period == "4mo":
+            d = d.tail(82)
         if interval == "1wk":
             d = d.resample("W-FRI").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"})
             back = _stock(t + "w", 520 - len(d))
@@ -87,7 +89,7 @@ def _batch(tickers, interval):
 def fake_download(tickers, period=None, interval="1d", **kw):
     if isinstance(tickers, str):
         return _single(tickers, period, interval)
-    return _batch(list(tickers), interval)
+    return _batch(list(tickers), period, interval)
 
 
 def build(monkeypatch):
@@ -96,6 +98,7 @@ def build(monkeypatch):
         monkeypatch.setattr(mod, "yf", fake)
     monkeypatch.setitem(__import__("sys").modules, "yfinance", fake)    # shintenchi は関数の中で import する
     monkeypatch.setattr(shintenchi.scan.time, "sleep", lambda s: None)
+    monkeypatch.setattr(data, "BATCH_PAUSE", 0)
     sectors = ["電気機器", "機械", "情報・通信業", "食料品", "医薬品", "小売業", "銀行業", "建設業"]
     uni = pd.DataFrame({"ticker": TICKERS, "name": [f"合成{i:04d}" for i in range(len(TICKERS))],
                         "sector": [sectors[i % len(sectors)] for i in range(len(TICKERS))]})
@@ -106,6 +109,7 @@ def build(monkeypatch):
 
 def test_messages_match_the_snapshot(monkeypatch):
     rep = build(monkeypatch)
+    assert data.HISTORY_BATCH > 0                                # 日足はまとめて取る
     text = "".join(f"===== MESSAGE {i} =====\n{m}\n\n" for i, m in enumerate(rep.messages, 1))
     assert rep.extras["n_fetched"] == len(TICKERS)
     assert len(rep.core) + len(rep.watch) > 0 and len(rep.short) > 0
@@ -113,3 +117,12 @@ def test_messages_match_the_snapshot(monkeypatch):
     if os.getenv("UPDATE_SNAPSHOT") or not SNAP.exists():
         SNAP.write_text(text, encoding="utf-8")
     assert text == SNAP.read_text(encoding="utf-8")
+
+
+def test_one_by_one_gives_the_same_messages(monkeypatch):
+    """日足をまとめて取っても、1銘柄ずつ取っても（2025-11 版の取り方）同じ文面になる。"""
+    from stockbot import screen
+    batch = build(monkeypatch).messages
+    monkeypatch.setattr(screen, "HISTORY_BATCH", 0)
+    single = build(monkeypatch).messages
+    assert batch == single
