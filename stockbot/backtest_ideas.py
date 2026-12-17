@@ -38,7 +38,7 @@ REFS = ("L_all", "L_high52", "L_mom", "L_lowvol", "L_rev")   # 参考: 前回の
 # 追加のデータを取る（Actions の中で）
 # ==========================================
 
-def _dividends(tickers: list[str], log=print) -> tuple[list, list, list, list]:
+def _dividends(tickers: list[str], log=print, period: str = "10y") -> tuple[list, list, list, list]:
     """銘柄ごとの権利落ち日と1株あたりの配当（株式分割は調整済み。終値と同じ物差し）。"""
     import yfinance as yf
 
@@ -49,7 +49,7 @@ def _dividends(tickers: list[str], log=print) -> tuple[list, list, list, list]:
         for i in range(0, len(missing), size):
             part = missing[i:i + size]
             try:
-                raw = yf.download(part, period="10y", interval="1d", auto_adjust=False, actions=True,
+                raw = yf.download(part, period=period, interval="1d", auto_adjust=False, actions=True,
                                   progress=False, group_by="ticker", threads=4)
             except Exception as e:
                 log(f"backtest_ideas: 配当の取得に失敗（{len(part)}銘柄）: {e!r}"[:200])
