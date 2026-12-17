@@ -1,0 +1,61 @@
+name: stockbot-backtest-ideas
+
+# 思いつく限りの選び方・買う時期（15個）をまとめて過去で確かめる。ルールは docs/ideas_plan_2026-12-17.md
+# （結果を見る前に決めたもの）。配当と業種 ETF の日足はキャッシュに置く。結果は backtest-results の ideas_*.csv。
+# LINE には送らない。
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: stockbot-backtest
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  ideas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+      - name: Restore the daily bars
+        id: daily
+        uses: actions/cache@v6
+        with:
+          path: bt/history.npz
+          key: backtest-history-v1-2026-12-17
+      - name: Download the daily bars
+        if: steps.daily.outputs.cache-hit != 'true'
+        run: mkdir -p bt && python -m stockbot.backtest download bt/history.npz
+      - name: Restore dividends and sector ETFs
+        id: extra
+        uses: actions/cache@v6
+        with:
+          path: bt/extra.npz
+          key: backtest-ideas-extra-v1-2026-12-17
+      - name: Download dividends and sector ETFs
+        if: steps.extra.outputs.cache-hit != 'true'
+        run: mkdir -p bt && python -m stockbot.backtest_ideas extra bt/extra.npz
+      - name: Run the 15 ideas
+        run: python -m stockbot.backtest_ideas run bt/history.npz bt/extra.npz bt/ideas
+      - name: Save to the backtest-results branch
+        run: |
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          git checkout -q -B backtest-results origin/backtest-results
+          cp bt/ideas/* .
+          printf "思いつく限りの15個（docs/ideas_plan_2026-12-17.md）: ideas_*.csv（%s）\n" "${{ github.sha }}" >> README.md
+          git add ideas_months.csv ideas_picks.csv.gz ideas_summary.csv README.md
+          git commit -q -m "backtest: ideas (${{ github.sha }})"
+          git push -q origin HEAD:backtest-results
