@@ -462,6 +462,11 @@ def fetch_weekly(tickers: List[str], period: str = "10y", chunk: int = 100,
 
 def fetch_daily(tickers: List[str], period: str = "1y", chunk: int = 100,
                 pause: float = 1.0, log: Callable[[str], None] = print,
-                downloader: Optional[Callable[..., pd.DataFrame]] = None) -> Dict[str, pd.DataFrame]:
-    """日足（既定1年）。日報の銘柄ループは4か月分なので、52週高値・75日線・新高値の数に使う分を別に取る。"""
-    return _fetch_batch(tickers, period, "1d", dl.MIN_DAYS, "日足1年", chunk, pause, log, downloader)
+                downloader: Optional[Callable[..., pd.DataFrame]] = None,
+                min_rows: int = dl.MIN_DAYS) -> Dict[str, pd.DataFrame]:
+    """日足（既定1年）。日報の銘柄ループは4か月分なので、52週高値・75日線・新高値の数に使う分を別に取る。
+
+    min_rows 本に足りない銘柄は返さない（Core/Watch の右肩上がりの足切りは 1 で呼び、日の浅さは自分で見る）。
+    """
+    label = {"1y": "日足1年", "2y": "日足2年"}.get(period, f"日足 {period}")
+    return _fetch_batch(tickers, period, "1d", min_rows, label, chunk, pause, log, downloader)

@@ -1,22 +1,60 @@
 """過去の再現（stockbot/backtest.py）が本番と同じ判定・同じ答え合わせになるか。"""
+import zlib
+
 import numpy as np
 import pandas as pd
 import pytest
 
+import shintenchi.scan
 from stockbot import backtest, data, market, record, screen
 from stockbot.screen import Refs
-from test_snapshot import STOCKS, TICKERS
 
 SECTORS = ["電気機器", "機械", "情報・通信業", "食料品", "医薬品", "小売業", "銀行業", "建設業"]
+END = pd.Timestamp("2026-12-11")
+N_BARS = 560          # 右肩上がりの足切り（直近240本）を測れるよう、2年分ほど作る
+
+
+def _long_stock(t, n=N_BARS):
+    """きれいな上昇（ときどき押す）・横ばいからの急騰・ランダムの3種類。"""
+    r = np.random.default_rng(zlib.crc32(t.encode()))
+    kind = int(r.integers(0, 3))
+    vol = r.uniform(0.006, 0.015)
+    if kind == 0:
+        steps = r.normal(r.uniform(0.001, 0.0025), vol, n)
+        k = int(r.integers(20, 60))
+        while k < n:
+            m = int(r.integers(5, 11))
+            steps[k:k + m] -= r.uniform(0.006, 0.012)
+            k += int(r.integers(35, 75))
+    elif kind == 1:
+        steps = r.normal(0, vol, n)
+        s0 = int(r.integers(330, 470))
+        steps[s0:] += r.uniform(0.004, 0.008)
+        k = s0 + int(r.integers(15, 30))
+        while k < n:
+            m = int(r.integers(5, 10))
+            steps[k:k + m] -= r.uniform(0.008, 0.014)
+            k += int(r.integers(25, 50))
+    else:
+        steps = r.normal(r.uniform(-0.0005, 0.0015), vol, n)
+    c = r.uniform(500, 3000) * np.exp(np.cumsum(steps))
+    o = c * (1 + r.normal(0, vol / 2, n))
+    wick = np.abs(r.normal(0, vol, n))
+    h = np.maximum(o, c) * (1 + np.abs(r.normal(0, vol / 2, n)))
+    lo = np.minimum(o, c) * (1 - wick)
+    v = np.abs(r.normal(1.2e6, 3e5, n))
+    return pd.DataFrame({"Open": o, "High": h, "Low": lo, "Close": c, "Volume": v.round()},
+                        index=pd.bdate_range(end=END, periods=n))
 
 
 @pytest.fixture(scope="module")
 def hist():
     syn = {}
-    for i, t in enumerate(TICKERS[:150]):
-        d = STOCKS[t]
+    for i in range(150):
+        t = f"L{i:04d}.T"
+        d = _long_stock(t)
         if i % 29 == 0:
-            d = d.iloc[160:]                       # 上場して日が浅い（90本）
+            d = d.iloc[300:]                       # 上場して日が浅い（260本）
         if i % 31 == 0:
             d = d.drop(d.index[len(d) // 2])      # 1日だけ足が無い
         syn[t] = d
@@ -34,11 +72,13 @@ def hist():
 
 
 def test_same_picks_as_screen_all(hist, monkeypatch):
+    """本番（右肩上がりの足切りは config どおり filter・standard）と同じ候補になる。"""
     h, uni, syn, idx = hist
     state = {}
 
     def fake_download(tks, period=None, interval="1d", **kw):
-        start = state["D"] - pd.DateOffset(months=4)
+        back = pd.DateOffset(years=2) if period == "2y" else pd.DateOffset(months=4)
+        start = state["D"] - back
         parts = {}
         for tk in ([tks] if isinstance(tks, str) else tks):
             w = syn[tk][(syn[tk].index >= start) & (syn[tk].index <= state["t"])]
@@ -49,24 +89,32 @@ def test_same_picks_as_screen_all(hist, monkeypatch):
         return out
 
     monkeypatch.setattr(data.yf, "download", fake_download, raising=False)
+    monkeypatch.setitem(__import__("sys").modules, "yfinance", data.yf)    # shintenchi は関数の中で import する
     monkeypatch.setattr(data, "BATCH_PAUSE", 0)
+    monkeypatch.setattr(shintenchi.scan.time, "sleep", lambda s: None)
+    assert backtest.default_variants() == ("standard",)
     refs = Refs(universe=uni, earnings=pd.DataFrame(), credit=pd.DataFrame())
-    days = [idx[k] for k in range(130, 249, 9)]
-    res = backtest.replay(h, uni, str(days[0].date()), str(days[-1].date()), sample=0, log=lambda m: None)
+    days = [idx[k] for k in range(300, N_BARS - 1, 7)]
+    res = backtest.replay(h, uni, str(days[0].date()), str(days[-1].date()), sample=0, log=lambda m: None,
+                          variants=("off", "standard"))
+    picks = res["picks"]
     regimes = res["days"].set_index("date")["regime"]
-    n_picks = 0
-    for t in days:
+    off = picks[picks["variant"] == "off"]
+    with_picks = sorted(set(off["data_date"]) & {str(d.date()) for d in days})
+    test_days = [d for d in days if str(d.date()) in with_picks] + days[:3]
+    n_picks = n_removed = 0
+    for t in test_days:
         state.update(t=t, D=idx[idx.get_loc(t) + 1])
         regime = regimes[np.datetime64(t.date(), "D")]
-        core, watch, short, _ = screen.screen_all({"regime": regime}, refs, cutoff=t.date())
-        prod = ([(r["class"], r["ticker"], r["entry_price"], r["tp"], r["sl"], r["entry_edge"]) for r in core + watch]
-                + [("short", r["ticker"], r["tp_short"], r["score"], r["patterns"]) for r in short])
-        day = res["picks"][res["picks"]["data_date"] == str(t.date())]
-        mine = [(r.list, r.ticker, r.tp, r.score, r.patterns) if r.list == "short"
-                else (r.list, r.ticker, r.entry, r.tp, r.sl, r.edge) for r in day.itertuples()]
+        core, watch, extras = screen.screen_all({"regime": regime}, refs, cutoff=t.date())
+        prod = [(r["class"], r["ticker"], r["entry_price"], r["tp"], r["sl"], r["entry_edge"]) for r in core + watch]
+        day = picks[(picks["data_date"] == str(t.date())) & (picks["variant"] == "standard")]
+        mine = [(r.list, r.ticker, r.entry, r.tp, r.sl, r.edge) for r in day.itertuples()]
         assert prod == mine, t
         n_picks += len(mine)
-    assert n_picks >= 5
+        n_removed += len(extras["trend_quality"]["removed"])
+    assert n_picks >= 3 and n_removed >= 3                 # 通った候補も外した候補もある
+    assert len(off) > len(picks[picks["variant"] == "standard"])
 
 
 def test_replay_takes_the_regime_of_the_report_day(hist):

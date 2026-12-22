@@ -102,3 +102,39 @@ def test_triggers_and_worker_recent(tmp_paths):
     assert record.worker_recent(now, 3)
     later = datetime(2026, 12, 21, 8, 28, tzinfo=JST)
     assert not record.worker_recent(later, 3)
+
+
+def test_fib_and_trend_quality_are_recorded(tmp_paths):
+    """フィボナッチの枠は list=fib で残って答え合わせに入り、Core/Watch には右肩上がりの指標が残る。"""
+    import json
+
+    from stockbot import trend_quality as tq
+    from stockbot.pipeline import Report
+
+    s = tq.settings({"mode": "filter", "tier": "standard"})
+    close = pd.Series([1000 * 1.0012 ** i for i in range(300)], index=pd.bdate_range(end="2026-12-21", periods=300))
+    core = {"class": "core", "ticker": "1111.T", "name": "A", "sector": "機械", "price": 1010, "entry_price": 1000,
+            "tp": 1100, "sl": 950, "tq": tq.evaluate(close, None, s)}
+    fib_row = {"ticker": "9768.T", "name": "いであ", "sector": "サービス業", "kind": "来た", "pos": 0.2412, "low": 2990.0,
+               "high": 3950.0, "low_date": "2026-09-01", "high_date": "2026-11-02", "swing": 0.3211, "price": 3222,
+               "entry": 3217, "line382": 3357, "tp": 3470, "sl": 2960}
+    rep = Report(today="2026-12-22", market={}, risk_cfg={}, core=[core], watch=[], top3_sectors=[], top_sector_name="",
+                 sh_result=None, sh_error="", fib_result={"candidates": [fib_row], "n": 1}, fib_mode="show")
+    lists = record.compact_lists(rep)
+    json.dumps(lists, ensure_ascii=False, allow_nan=False)            # そのまま JSON にできる
+    assert "short" not in lists
+    assert lists["core"][0]["tq"]["pass"] == {"loose": True, "standard": True, "strict": True}
+    assert lists["core"][0]["tq"]["annual"] > 0.3 and lists["core"][0]["tq"]["why"] == []
+    assert lists["fib"][0]["kind"] == "来た" and lists["fib"][0]["entry"] == 3217
+    rows = record.picks_from_lists(lists, pd.Timestamp("2026-12-22").date())
+    assert [(r["list"], r["ticker"], int(r["entry"]), int(r["tp"]), int(r["sl"])) for r in rows] == [
+        ("core", "1111.T", 1000, 1100, 950), ("fib", "9768.T", 3217, 3470, 2960)]
+    record.save_picks(rows)
+    # 12/22 の寄りは 23.6% の線の下 → 寄りで買い、12/23 に 50% の線へ
+    f = bars([[3200, 3260, 3190, 3250], [3260, 3480, 3250, 3470]], start="2026-12-22")
+    out = record.update_outcomes({"9768.T": f}, pd.Timestamp("2026-12-24").date()).set_index("ticker")
+    assert out.loc["9768.T", "status"] == "目標到達" and float(out.loc["9768.T", "fill_price"]) == 3200
+    assert "フィボナッチ23.6%: 1 件" in record.summarize(out.reset_index())
+    # 記録だけ（log）のときは、出していないので候補には入れない
+    rep.fib_mode = "log"
+    assert "fib" not in record.compact_lists(rep)

@@ -6,11 +6,12 @@
 - data/outcomes.csv       … 答え合わせ（毎回、新しい日足で計算し直す）
 
 答え合わせのルール（config の [run]）
-- Core・Watch・新天地流の買い候補: IN目安に指値。fill_days 営業日のうちに安値が届けば買えた（寄りが下なら寄りで）。
-  買えたら、損切り（安値が SL 以下）→ 目標（高値が TP 以上）の順に見て、hold_days 営業日で終わり（終値）。
-  同じ日に両方届いたら損切りにする（悪いほうに数える）。
-- ShortTerm: 日報の日の寄りで買い、short_days 営業日のうちに TP に届いたか。届かなければ最後の日の終値。
+- Core・Watch・新天地流の買い候補・フィボナッチ23.6%: IN目安に指値。fill_days 営業日のうちに安値が届けば買えた
+  （寄りが下なら寄りで）。買えたら、損切り（安値が SL 以下）→ 目標（高値が TP 以上）の順に見て、hold_days 営業日で
+  終わり（終値）。同じ日に両方届いたら損切りにする（悪いほうに数える）。
+  フィボナッチは IN目安 = 23.6%の線、目標 = 50%の線、損切り = 下値の1%下（仮。確かめで決める）。
 - 新天地流の底打ち候補: 日報の日の寄りで買い、損切り・目標・hold_days。
+- ShortTerm（2026-12-22 にやめた。過去の分だけ）: 日報の日の寄りで買い、short_days 営業日のうちに TP に届いたか。
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ TRIGGER_COLS = ["started", "source", "target", "action", "note"]
 PICK_COLS = ["date", "list", "ticker", "name", "price", "entry", "tp", "sl"]
 OUTCOME_COLS = ["date", "list", "ticker", "name", "entry", "tp", "sl", "status",
                 "fill_date", "fill_price", "exit_date", "exit_price", "ret_pct", "days", "checked"]
-LIST_NAMES = {"core": "Core", "watch": "Watch", "short": "ShortTerm",
+LIST_NAMES = {"core": "Core", "watch": "Watch", "fib": "フィボナッチ23.6%", "short": "ShortTerm（やめた一覧）",
               "sh_buy": "新天地流・買い", "sh_bottom": "新天地流・底打ち"}
 MARKET_ENTRY = ("short", "sh_bottom")      # 寄りで買う一覧（それ以外は IN目安の指値）
 FINAL = ("目標到達", "損切り", "期限", "買えず")
@@ -130,15 +131,23 @@ def _round(x, nd=2):
 
 
 def compact_lists(report) -> dict:
-    """記録に残す候補（文面に出たもの）。"""
+    """記録に残す候補（文面に出たもの）。Core/Watch には右肩上がりの指標（tq）も残す。"""
+    from .trend_quality import brief
+
     keep_cw = ("ticker", "name", "sector", "class", "entry_edge", "theme_score", "market_fit", "final_rank",
                "price", "entry_price", "tp", "sl", "rr", "reasons", "sh_warn")
-    keep_s = ("ticker", "name", "sector", "price", "patterns", "score", "range_low", "range_high", "tp_short", "sh_warn")
     out = {
-        "core": [{k: r.get(k) for k in keep_cw} for r in report.core],
-        "watch": [{k: r.get(k) for k in keep_cw} for r in report.watch],
-        "short": [{k: r.get(k) for k in keep_s} for r in report.short],
+        "core": [{**{k: r.get(k) for k in keep_cw}, "tq": brief(r.get("tq"))} for r in report.core],
+        "watch": [{**{k: r.get(k) for k in keep_cw}, "tq": brief(r.get("tq"))} for r in report.watch],
     }
+    if getattr(report, "fib_mode", "off") == "show" and getattr(report, "fib_result", None):
+        out["fib"] = [
+            {"ticker": r["ticker"], "name": r["name"], "sector": r.get("sector"), "kind": r["kind"],
+             "pos": _round(r["pos"], 3), "low": _round(r["low"]), "high": _round(r["high"]), "low_date": r["low_date"],
+             "high_date": r["high_date"], "swing": _round(r["swing"], 3), "price": r["price"], "entry": r["entry"],
+             "tp": r["tp"], "sl": r["sl"]}
+            for r in report.fib_result.get("candidates", [])
+        ]
     sh = report.sh_result or {}
     out["sh_buy"] = [
         {"ticker": r["ticker"], "name": r["name"], "price": _round(r.get("price")), "stage": r.get("stage"),
@@ -175,7 +184,10 @@ def picks_from_lists(lists: dict, target: date) -> list[dict]:
     for r in lists.get("core", []) + lists.get("watch", []):
         rows.append({"date": d, "list": r["class"], "ticker": r["ticker"], "name": r["name"], "price": r["price"],
                      "entry": r["entry_price"], "tp": r["tp"], "sl": r["sl"]})
-    for r in lists.get("short", []):
+    for r in lists.get("fib", []):
+        rows.append({"date": d, "list": "fib", "ticker": r["ticker"], "name": r["name"], "price": r["price"],
+                     "entry": r["entry"], "tp": r["tp"], "sl": r["sl"]})
+    for r in lists.get("short", []):            # やめる前の記録だけ
         rows.append({"date": d, "list": "short", "ticker": r["ticker"], "name": r["name"], "price": r["price"],
                      "entry": "", "tp": r["tp_short"], "sl": ""})
     for r in lists.get("sh_buy", []):

@@ -42,7 +42,61 @@ core_min_edge = 75        # Core（本命）になる Edge の下限
 watch_min_edge = 60       # Watch（注目）になる Edge の下限
 max_core = 4
 max_watch = 5
-max_short = 5
+# ShortTerm（短期1〜3日）は 2026-12-22 にやめた（判定・配信・新しい記録とも。過去の記録は残す）
+
+# 右肩上がりの足切り（Core/Watch だけ。stockbot/trend_quality.py）。2026-12-22 追加
+# 絞る前の Core/Watch 候補だけ日足 period 分を取り、直近 window 本の終値で判定する。
+[trend_quality]
+mode = "filter"           # off（使わない）/ log（記録だけ）/ mark（候補に指標を1行添える）/ filter（通らない候補を外す）
+tier = "standard"         # 外すときに使う段階: loose / standard / strict
+apply_core = true
+apply_watch = true
+period = "2y"             # 取る日足の長さ
+window = 240              # 判定に使う本数（約1年）
+skip_recent = 10          # 傾き・R²・直近集中度は直近この本数を除いて測る（今の押しを形に入れない）
+recent_days = 60          # 直近集中度の「直近」
+ma_slope_days = 20        # 移動平均の向き: この本数前より上なら上向き
+drawdown_basis = "price"  # 最大下落の測り方: price（株価）/ topix（1306.T との比）
+max_daily_move = 0.50     # 1日でこれを超えて動いた日がある銘柄は外す（データの誤りよけ）
+min_coverage = 0.8        # 候補の日足がこの割合未満しか取れなければ、その日は足切りを休む（外さない）
+
+[trend_quality.loose]
+min_annual_return = 0.10  # 傾き（年率）の下限
+min_r2 = 0.50             # R²（直線のきれいさ）の下限
+max_recent_share = 0.75   # 直近集中度の上限
+max_drawdown = 0.25       # 最大下落率の上限
+ma_rule = "ma75_up"       # none / ma75_up（75日線が上向き）/ ma75_200_up（75＞200、両方上向き）/ perfect（25＞75＞200、全部上向き）
+
+[trend_quality.standard]
+min_annual_return = 0.15
+min_r2 = 0.70
+max_recent_share = 0.60
+max_drawdown = 0.20
+ma_rule = "ma75_200_up"
+
+[trend_quality.strict]
+min_annual_return = 0.20
+min_r2 = 0.85
+max_recent_share = 0.50
+max_drawdown = 0.15
+ma_rule = "perfect"
+
+# フィボナッチ23.6%の枠（来た・来そう。stockbot/fib.py）。2026-12-22 追加。2通目の Watch の後ろに出す
+[fib]
+mode = "show"             # off（使わない）/ log（記録だけ）/ show（日報に出して答え合わせにも入れる）
+level = 0.236             # 下値0・高値1として、この線
+band = 0.05               # 来た: level ± band
+near_level = 0.382        # 来そう: level + band 〜 この線で、
+falling_days = 5          # この本数前の終値より下げている
+zigzag = 0.15             # 高値・安値からこれだけ戻したら向きが変わったとみなす（終値）
+min_swing = 0.20          # 上げの波の大きさ（高値 ÷ 下値 − 1）の下限
+max_high_age = 120        # 高値からの本数の上限
+max_low_age = 240         # 下値からの本数の上限
+lookback = 245            # ジグザグを回す本数（日足1年分）
+first_only = true         # その波で初めて「来た」「来そう」に入った日だけ出す
+max_list = 5
+target_level = 0.5        # 答え合わせの目標の線
+stop_below_low = 0.01     # 損切り: 下値のこの割合だけ下
 
 [market]
 risk_off_threshold = 40   # 地合いスコアがこれ以下なら「弱め」
@@ -92,7 +146,7 @@ worker_recent_days = 3
 normal_window = ["06:00", "09:00"]
 # 答え合わせ: Core・Watch は IN目安に届いたら買い、目標・損切り・この営業日数のどれかで終わり
 hold_days = 20
-# ShortTerm はこの営業日数のうちに TP に届いたかを見る
+# ShortTerm（やめた一覧。過去の記録の答え合わせだけ）はこの営業日数のうちに TP に届いたかを見る
 short_days = 3
 # 買えずに終わる（IN目安に届かない）とみなす営業日数
 fill_days = 5

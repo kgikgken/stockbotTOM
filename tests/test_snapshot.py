@@ -112,8 +112,12 @@ def test_messages_match_the_snapshot(monkeypatch):
     assert data.HISTORY_BATCH > 0                                # 日足はまとめて取る
     text = "".join(f"===== MESSAGE {i} =====\n{m}\n\n" for i, m in enumerate(rep.messages, 1))
     assert rep.extras["n_fetched"] == len(TICKERS)
-    assert len(rep.core) + len(rep.watch) > 0 and len(rep.short) > 0
-    assert "S0001.T" not in "".join(rep.messages[1:4])          # 決算の3日前なので出ない
+    assert len(rep.messages) == 3
+    tqi = rep.extras["trend_quality"]
+    assert tqi["mode"] == "filter" and tqi["candidates"] > 0 and not tqi["skipped"]
+    assert len(rep.core) + len(rep.watch) > 0                    # 外す側は tests/test_trend_quality.py で確かめる
+    assert rep.fib_result is not None and rep.fib_result["n_checked"] > 0
+    assert "S0001.T" not in "".join(rep.messages[:2])           # 決算の3日前なので出ない
     if os.getenv("UPDATE_SNAPSHOT") or not SNAP.exists():
         SNAP.write_text(text, encoding="utf-8")
     assert text == SNAP.read_text(encoding="utf-8")

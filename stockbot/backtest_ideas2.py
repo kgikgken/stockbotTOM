@@ -17,10 +17,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .backtest import TOPIX_ETF, US_TICKERS, _download_many, _stack, load, regimes
+from .backtest import (
+    TOPIX_ETF, US_TICKERS, _download_many, _holiday_array, _stack, drop_holidays, load, regimes,
+)
 from .backtest_factors import COST, factors
 from .backtest_ideas import _dividends, dividend_table, dividend_yield, load_extra, paid
-from .clock import holidays
 from .screen import MIN_AVG_TURNOVER
 
 OLD = ("2006-01-01", "2017-12-31")       # A・B の確かめの期間（前回の期間を含めない）
@@ -106,24 +107,6 @@ def blocks(dates: np.ndarray, span: tuple[str, str], n: int) -> list[int]:
     while i + n - 1 < len(dates) and dates[i + n - 1] <= np.datetime64(span[1]):
         out.append(i)
         i += n
-    return out
-
-
-def _holiday_array() -> np.ndarray:
-    return np.array(sorted(holidays()), dtype="datetime64[D]")
-
-
-def drop_holidays(h: dict) -> dict:
-    """yfinance の日足に入っている東証の休業日の行を外す（2017-07〜2018-12 に、値が動かない行が20日ほどある）。
-    休業日の表は 2015 年から（それより前は出来高0の行を外す: topix_series）。"""
-    keep = ~np.isin(h["dates"], _holiday_array())
-    if keep.all():
-        return h
-    out = dict(h)
-    out["dates"] = h["dates"][keep]
-    for k in ("O", "H", "L", "C", "V"):
-        if k in h:
-            out[k] = h[k][keep]
     return out
 
 

@@ -35,9 +35,9 @@ def env(tmp_path, monkeypatch):
         core = [{"ticker": "1111.T", "name": "A", "sector": "機械", "class": "core", "entry_edge": 80,
                  "theme_score": 50, "market_fit": 60, "final_rank": 60.0, "price": 995, "entry_price": 990,
                  "tp": 1100, "sl": 950, "rr": 1.0, "reasons": "", "sh_warn": ""}]
-        msgs = [f"📅 {today} stockbotTOM 日報" + (f"\n{header_note}" if header_note else "")] + [f"m{i}" for i in range(2, 7)]
+        msgs = [f"📅 {today} stockbotTOM 日報" + (f"\n{header_note}" if header_note else "")] + [f"m{i}" for i in range(2, 4)]
         return Report(today=today, market={"score": 50, "label": "中立", "regime": "neutral"}, risk_cfg={},
-                      core=core, watch=[], short=[], top3_sectors=[], top_sector_name="なし", sh_result=None,
+                      core=core, watch=[], top3_sectors=[], top_sector_name="なし", sh_result=None,
                       sh_error="", extras={"n_universe": 3700, "n_fetched": state["fetched"], "liquid": {},
                                            "frames": {"1111.T": frame}}, messages=msgs)
 
@@ -63,7 +63,7 @@ def triggers(env):
 def test_morning_worker_run_sends_once_and_records(env, monkeypatch):
     monkeypatch.setenv("SOURCE", "worker")
     assert run.main() == 0
-    assert len(env["sent"]) == 1 and len(env["sent"][0]) == 6
+    assert len(env["sent"]) == 1 and len(env["sent"][0]) == 3
     assert env["build"] == ("2026-12-17", "", pd.Timestamp("2026-12-16").date())
     r = rec(env)
     assert r["status"] == "sent" and r["coverage"]["fetched"] == 3600 and r["lists"]["core"][0]["ticker"] == "1111.T"
@@ -144,7 +144,7 @@ def test_dry_run_does_not_send(env, monkeypatch):
     env["now"] = jst(2026, 12, 19, 10, 0)        # 土曜でも作る
     assert run.main() == 0
     assert env["sent"] == []
-    assert (env["dir"] / "line_message.txt").read_text(encoding="utf-8").count("===== MESSAGE") == 6
+    assert (env["dir"] / "line_message.txt").read_text(encoding="utf-8").count("===== MESSAGE") == 3
     assert rec(env, "2026-12-21.dryrun")["status"] == "dry_run"
     assert not (env["dir"] / "runs" / "2026-12-21.json").exists()
     assert not (env["dir"] / "runs" / "triggers.csv").exists()
