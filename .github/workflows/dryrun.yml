@@ -4,6 +4,10 @@ name: stockbot-dryrun
 # LINE の送り先（WORKER_URL など）は渡さないので、間違っても送られない。記録もコミットしない。
 on:
   workflow_dispatch:
+    inputs:
+      tickers:
+        description: "指標を見たい銘柄（空白区切り。例: 7203.T 9768.T）"
+        default: ""
   # 中身を変える PR を出すと、自動でテストとお試し実行をする（マージする前の確認）
   pull_request:
     paths:
@@ -11,6 +15,7 @@ on:
       - "config.toml"
       - "stockbot/**"
       - "shintenchi/**"
+      - "scripts/**"
       - "tests/**"
       - "requirements.txt"
       - "constraints.txt"
@@ -50,6 +55,12 @@ jobs:
           DRY_RUN: "1"
           SOURCE: "dryrun"
         run: python main.py
+
+      # 候補が0件の日でも、右肩上がりの足切り用の日足（2年分）が取れることを確かめる
+      - name: Check the uptrend filter and the Fibonacci levels on named stocks
+        env:
+          TICKERS: ${{ inputs.tickers || '7203.T 6758.T 8306.T 9432.T 6501.T 7011.T 8058.T 4063.T 2413.T 9768.T' }}
+        run: python scripts/check_tickers.py $TICKERS
 
       - name: Keep the message text and the record
         if: always()

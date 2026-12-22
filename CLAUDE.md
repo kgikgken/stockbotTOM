@@ -86,6 +86,8 @@
 ## よく使う操作
 
 - お試し実行（送らない）: `gh api -X POST repos/kgikgken/stockbotTOM/actions/workflows/dryrun.yml/dispatches -f ref=main`
+  銘柄を指定すると、右肩上がりの指標とフィボナッチの位置もログに出る（「この銘柄はなぜ出ない？」を調べるとき）:
+  `-f 'inputs[tickers]=7203.T 9768.T'`（`scripts/check_tickers.py`）
 - 本番のワークフローを送らずに通す（記録のコミットまで確かめる。銘柄リスト・決算日の更新はコミットされる）:
   `... /workflows/main.yml/dispatches -f ref=main -f 'inputs[dry_run]=true'`
 - 本番を手で動かす（**ユーザーの了承が要る**）: `... /workflows/main.yml/dispatches -f ref=main -f 'inputs[source]=manual'`
