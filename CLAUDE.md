@@ -33,9 +33,11 @@
 ## 毎朝の流れ
 
 1. 8:27 JST、Cloudflare の Worker「stockbot-cron」が `main.yml` を workflow_dispatch で起動する
-   （inputs: `source=worker`、`token_expires`）。コードは `cloudflare/stockbot-cron.js` だが、動いているのは
-   ユーザーの Cloudflare にある写し（ここを直しても反映されない。直したらユーザーに貼り替えを頼む）。
-2. GitHub の定期実行（`27 23 * * 0-4`）は予備。何時間も遅れる（2026-12-14〜17 は 11〜17 時間遅れ、来ない日もあった）。
+   （inputs: `source=worker`、`token_expires`）。コードは `cloudflare/stockbot-cron.js`（テストは
+   `node --test cloudflare/stockbot-cron.test.mjs`）。動いているのはユーザーの Cloudflare にある写しで、ここを直しても
+   反映されない（下の「Worker を置き直す・確かめる」）。
+2. GitHub の定期実行（`27 23 * * 0-4`）は予備。何時間も遅れる。遅れの中央値は 2026-04 が約0.5時間、10月が3時間、
+   12月は11時間（最大23時間）と延び続けている（`gh api '...actions/runs?event=schedule'` の220回から計算）。
 3. `stockbot/run.py`: 送るかどうか決める → 参照データの更新 → 日報を作る → 株価が取れていなければ止める →
    送る → 記録 → 答え合わせ。
 4. 記録（`data/`）をコミットする（`run: ...` のコミット）。
@@ -44,8 +46,9 @@
 
 - その取引日向けの日報を送信済み（`data/runs/<日付>.json` の status が sent）。
 - Worker からの起動で、今日が東証の休業日（`data/reference/tse_holidays.csv`、土日）。
-- GitHub の定期実行からの起動で、Worker の起動が3日以内にあり、5:00〜9:30 の外（遅れて来た予備）。
-  Worker の起動が3日以上ないとき（Worker が止まったとき）は、遅れても送る。
+- GitHub の定期実行からの起動で、Worker の起動が3日以内にあるとき。ただし、8:27 を過ぎても今日の分がまだ送られて
+  いなければ（Worker の起動が失敗した日）、引けの前（16:00 まで）に来た予備が送る。
+  Worker の起動が3日以上ないとき（Worker が止まったとき）は、いつ来ても送る。
 - 株価を取れた銘柄が8割未満（Yahoo の不調）→ 日報は送らず「停止しました」の一言だけ（同じ日に1回だけ）。
   日報を作る途中のエラーも同じ。どちらも Actions は失敗（赤）になる。
 - 日報の日付は「向けた取引日」。引けの後（16:00 以降）に動いたら翌営業日向けになり、1通目に
@@ -79,7 +82,7 @@
 | `data/runs/<取引日>.json` | その日の記録（文面・候補・右肩上がりの足切りで外した銘柄と理由・地合い・取れた銘柄数・送信結果） |
 | `data/runs/triggers.csv` | 起動のたびに1行（いつ・何から・どうしたか） |
 | `data/picks.csv`・`data/outcomes.csv` | 配信した候補と答え合わせ |
-| `cloudflare/stockbot-cron.js` | Worker のコード（写し） |
+| `cloudflare/stockbot-cron.js`・`.test.mjs` | Worker のコード（写し）とテスト |
 
 答え合わせのルールは `stockbot/record.py` の先頭（IN目安の指値・目標・損切り・20営業日など。数字は `config.toml` の [run]）。
 
@@ -115,6 +118,16 @@
 - 文面や判定を意図して変えたら、スナップショットを作り直す（差を確かめてから）:
   `UPDATE_SNAPSHOT=1 python -m pytest tests/test_snapshot.py`
 - この作業環境からは Yahoo・JPX に届かない。実データで確かめるのは dryrun（GitHub Actions）で。
+
+### Worker を置き直す・確かめる（Cloudflare のコネクタがある会話で）
+
+- いまの状態を見る: `GET /accounts/{account_id}/workers/scripts/stockbot-cron/schedules`・`/settings`（Secret は名前だけ見える）。
+- 置き直す: `PUT /accounts/{account_id}/workers/scripts/stockbot-cron` に multipart で `worker.js` と metadata
+  （`main_module`・`compatibility_date`・`observability`・**`keep_bindings: ["secret_text"]`**。付けないと GH_TOKEN が消える）。
+- トークンを入れ替えたら確かめる: Cron Trigger を一時的に足す（`PUT .../schedules` に `27 23 * * *` と、15分ほど先の時刻の
+  2つ。反映に最大15分）→ Worker が `dry_run` で `main.yml` を起動する（LINE には送らない）→ Actions に
+  workflow_dispatch の実行が出たら、Cron Trigger を `27 23 * * *` だけに戻す。
+- トークンの値は見ない・聞かない。古い Worker `kgikbot` の変数にも手を付けない（ユーザーのもの）。
 
 ## 時々やること
 
@@ -167,6 +180,8 @@
 
 ## 変更の記録
 
+- 2026-12-22: Cloudflare に Worker「stockbot-cron」を置いた（それまで存在せず、8:27 の起動は一度も無かった）。予備の定期実行は、
+  Worker が失敗した日だけその日のうちに送るようにした。
 - 2026-12-22（決めたのは 12-18）: 右肩上がりの足切り（filter・standard）とフィボナッチ23.6%の枠（show）を追加。配信を
   6通から3通にし、ShortTerm と X投稿用メモをやめた。**過去の当てはめの前に入れた**（ユーザーの了承済み）。答え合わせは
   この日の前後で分けて見る。12-21 までの日報は足切りなし。当てはめの結果は `docs/trend_fib_2026-12-22.md`（合格なし）。

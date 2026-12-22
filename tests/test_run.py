@@ -94,7 +94,25 @@ def test_late_github_run_is_skipped_once_the_worker_runs(env, monkeypatch):
     assert run.main() == 0
     assert len(env["sent"]) == 1
     assert triggers(env)[-1]["note"].startswith("Worker から起動しているので")
+    env["now"] = jst(2026, 12, 17, 6, 20)         # 前の日の分がほぼ1日遅れて来ても、8:27 の Worker より先には送らない
+    run.main()
+    assert len(env["sent"]) == 1
     env["now"] = jst(2026, 12, 17, 8, 27)         # 定期実行が時間どおりに来たら送る（Worker より先なら）
+    run.main()
+    assert len(env["sent"]) == 2
+
+
+def test_backup_sends_on_a_day_the_worker_failed(env, monkeypatch):
+    """Worker が動いている間でも、その日の起動が失敗したら、遅れて来た予備がその日のうちに送る。"""
+    monkeypatch.setenv("SOURCE", "worker")
+    env["now"] = jst(2026, 12, 16, 8, 27)
+    run.main()
+    monkeypatch.setenv("SOURCE", "schedule")
+    env["now"] = jst(2026, 12, 17, 11, 30)        # 12/17 は Worker が来なかった
+    assert run.main() == 0
+    assert len(env["sent"]) == 2 and rec(env, "2026-12-17")["status"] == "sent"
+    assert "11:30 に遅れて実行" in env["build"][1]
+    env["now"] = jst(2026, 12, 17, 15, 40)        # もう1本来ても、同じ日の日報は1回だけ
     run.main()
     assert len(env["sent"]) == 2
 

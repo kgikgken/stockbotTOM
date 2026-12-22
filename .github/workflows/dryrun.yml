@@ -16,6 +16,7 @@ on:
       - "stockbot/**"
       - "shintenchi/**"
       - "scripts/**"
+      - "cloudflare/**"
       - "tests/**"
       - "requirements.txt"
       - "constraints.txt"
@@ -48,7 +49,9 @@ jobs:
 
       # ネットワークを使わないテスト
       - name: Run tests
-        run: python -m pytest tests -q
+        run: |
+          python -m pytest tests -q
+          node --test cloudflare/stockbot-cron.test.mjs
 
       - name: Run main.py (LINE には送らない)
         env:
