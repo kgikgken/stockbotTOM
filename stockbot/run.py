@@ -54,8 +54,10 @@ def skip_reason(now: datetime, source: str, target, force: bool) -> str:
     if source == "worker" and not is_trading_day(today):
         return "東証の休業日"
     if source == "schedule" and record.worker_recent(now, R["worker_recent_days"]):
-        if not (is_trading_day(today) and in_window(now, R["morning_window"])):
-            return "Worker から起動しているので、時間外に来た GitHub の定期実行では送らない"
+        # 朝の日報は Worker に任せる。Worker の時刻を過ぎても今日の分がまだなら（起動に失敗した日）、遅れて来た
+        # 予備で送る。引けの後は翌営業日向けになるので、翌朝の Worker に任せる
+        if target != today or not in_window(now, [R["backup_after"], "23:59"]):
+            return "Worker から起動しているので、GitHub の定期実行では送らない"
     return ""
 
 
