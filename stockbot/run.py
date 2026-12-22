@@ -39,10 +39,6 @@ def write_debug_files(messages: list[str]) -> None:
                 f.write(f"===== MESSAGE {i} =====\n")
                 f.write(m)
                 f.write("\n\n")
-        if len(messages) >= 5:
-            # X用だけ別ファイル
-            with open("x_posts.txt", "w", encoding="utf-8") as f:
-                f.write(messages[4])
     except Exception:
         pass
 
@@ -122,6 +118,13 @@ def main() -> int:
         rec["coverage"] = {"universe": n_u, "fetched": n_f, "liquid": len(report.extras.get("liquid", {}))}
         rec["market"] = report.market
         rec["sectors"] = [{"name": x["name"], "chg": round(x["chg"], 2)} for x in report.top3_sectors]
+        rec["trend_quality"] = report.extras.get("trend_quality")
+        fr = report.fib_result or {}
+        rec["fib"] = {"mode": report.fib_mode, "checked": fr.get("n_checked"), "n": fr.get("n"),
+                      "kita": fr.get("n_kita"), "kisou": fr.get("n_kisou"), "error": report.fib_error or None}
+        if report.fib_mode == "log":     # 記録だけのときは、出していない候補もここに残す
+            rec["fib"]["candidates"] = [{k: r.get(k) for k in ("ticker", "kind", "pos", "low", "high", "entry", "tp", "sl")}
+                                        for r in fr.get("candidates", [])]
         coverage = n_f / n_u if n_u else 0.0
         m = report.market
         print(f"run: 地合い {m['score']}点（{m['label']}） 米国4指数の平均 {m.get('us_avg')}% VIX {m.get('vix')} "
@@ -140,6 +143,7 @@ def main() -> int:
 
     if status == "ready":
         messages = report.messages
+        print(f"run: 送る文面 {len(messages)} 通（文字数 {', '.join(str(len(m)) for m in messages)}）")
         rec["lists"] = record.compact_lists(report)
     else:
         rec["stop_reason"] = reason

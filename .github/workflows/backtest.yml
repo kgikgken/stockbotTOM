@@ -1,14 +1,17 @@
 name: stockbot-backtest
 
-# 過去の答え合わせ: 今の日報の候補（Core・Watch・ShortTerm）を過去の毎日に当てはめて成績を出す（LINE には送らない）。
+# 過去の当てはめ（LINE には送らない）:
+# - 今の日報の Core・Watch を、右肩上がりの足切りなし・緩め・標準・厳しめ で過去の毎日に当てはめる
+# - フィボナッチ23.6%の枠を過去の毎日に当てはめる
+# 数え方と合格の目安は docs/trend_fib_plan_2026-12-22.md（結果を見る前に決めたもの）。
 # 約10年分の日足は初回に Yahoo から取り、キャッシュに置く（7日使わなければ消える）。
-# 結果（候補ごとの答え合わせ・比べる相手・地合い）はブランチ backtest-results に置く（毎回上書き）。
+# 結果はブランチ backtest-results に置く（tq_*・fib_*。ほかのファイルはそのまま残す）。
 on:
   workflow_dispatch:
     inputs:
       first_day:
         description: "日足の最後の日の最初（日報はこの次の営業日から）"
-        default: "2017-04-03"
+        default: "2018-01-04"
       last_day:
         description: "日足の最後の日の終わり（2026-02〜07 は取っておく期間なので、その前で終える）"
         default: "2025-12-25"
@@ -26,7 +29,7 @@ env:
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     steps:
       - name: Checkout repository
@@ -55,19 +58,34 @@ jobs:
           mkdir -p bt
           python -m stockbot.backtest download bt/history.npz
 
-      - name: Replay the daily lists
-        run: python -m stockbot.backtest run bt/history.npz bt/out "${{ inputs.first_day }}" "${{ inputs.last_day }}"
+      - name: Replay Core/Watch without and with the uptrend filter
+        env:
+          FIRST_DAY: ${{ inputs.first_day }}
+          LAST_DAY: ${{ inputs.last_day }}
+        run: python -m stockbot.backtest run bt/history.npz bt/lists "$FIRST_DAY" "$LAST_DAY" off,loose,standard,strict 0
+
+      - name: Replay the Fibonacci list
+        env:
+          FIRST_DAY: ${{ inputs.first_day }}
+          LAST_DAY: ${{ inputs.last_day }}
+        run: python -m stockbot.backtest_fib run bt/history.npz bt/fib "$FIRST_DAY" "$LAST_DAY"
+
+      - name: Summarize
+        run: python -m stockbot.backtest_summary bt/lists/picks.csv.gz bt/lists/days.csv bt/fib/fib_picks.csv.gz bt/fib/fib_all.csv.gz bt/summary
 
       - name: Save the results to the backtest-results branch
+        env:
+          FIRST_DAY: ${{ inputs.first_day }}
+          LAST_DAY: ${{ inputs.last_day }}
         run: |
           git config user.name "stockbot"
           git config user.email "stockbot@users.noreply.github.com"
-          cp -r bt/out /tmp/bt-out
-          git switch -q --orphan backtest-results
-          git rm -rq --cached . 2>/dev/null || true
-          git clean -fdxq -e bt
-          cp /tmp/bt-out/* .
-          printf "過去の答え合わせの結果（%s〜%s、%s）\n" "${{ inputs.first_day }}" "${{ inputs.last_day }}" "$(git -C . rev-parse --short ${{ github.sha }})" > README.md
-          git add -A -- . ':!bt'
-          git commit -q -m "backtest: ${{ inputs.first_day }}..${{ inputs.last_day }} (${{ github.sha }})"
-          git push -q -f origin HEAD:backtest-results
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          git checkout -q -B backtest-results origin/backtest-results
+          cp bt/lists/picks.csv.gz tq_picks.csv.gz
+          cp bt/lists/days.csv tq_days.csv
+          cp bt/fib/fib_picks.csv.gz bt/fib/fib_all.csv.gz bt/summary/* .
+          printf "右肩上がりの足切りとフィボナッチ23.6%%（docs/trend_fib_plan_2026-12-22.md）: tq_*・fib_*（%s〜%s、%s）\n" "$FIRST_DAY" "$LAST_DAY" "$GITHUB_SHA" >> README.md
+          git add tq_picks.csv.gz tq_days.csv tq_summary.csv tq_fib_extra.json fib_picks.csv.gz fib_all.csv.gz fib_summary.csv README.md
+          git commit -q -m "backtest: uptrend filter and Fibonacci list $FIRST_DAY..$LAST_DAY ($GITHUB_SHA)"
+          git push -q origin HEAD:backtest-results

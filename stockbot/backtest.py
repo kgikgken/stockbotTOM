@@ -1,8 +1,9 @@
-"""過去の答え合わせ（バックテスト）: 今の日報の候補（Core・Watch・ShortTerm）を過去の毎日に当てはめて、成績を出す。
+"""過去の答え合わせ（バックテスト）: 今の日報の候補（Core・Watch）を過去の毎日に当てはめて、成績を出す。
 
 GitHub Actions の中で動かす（Yahoo に届くのは Actions だけ。.github/workflows/backtest.yml）:
     python -m stockbot.backtest download HIST.npz        … 約10年分の日足（今の銘柄リスト＋米国の指数＋TOPIX ETF）
-    python -m stockbot.backtest run HIST.npz OUTDIR      … 毎日の候補を作って答え合わせし、CSV に書く
+    python -m stockbot.backtest run HIST.npz OUTDIR [最初の日 最後の日 [入れ方 [くじ引きの数]]]
+                                                         … 毎日の候補を作って答え合わせし、CSV に書く
 
 判定は stockbot/screen.py と同じ式・同じ数字（config.toml）。過去を再現するときの決めごと:
 - 日報の日 D の候補は、D の前の営業日までの日足で作る（朝 8:27 の日報と同じ）。米国の指数は D より前の最後の2日。
@@ -11,7 +12,12 @@ GitHub Actions の中で動かす（Yahoo に届くのは Actions だけ。.gith
 - 決算の前後の除外はしない（過去の決算日が手に入らない）。信用残の除外も本番どおり無し。
 - 銘柄は今の銘柄リスト（途中で上場廃止になった銘柄は入らない＝生き残った銘柄だけ）。比べる相手の
   「同じ日に条件を問わず選んだ銘柄」も同じリストから選ぶので、選び方の差は比べられる。
-- 答え合わせは stockbot/record.py と同じルール（IN目安の指値・目標・損切り・20営業日。ShortTerm は寄りで買って3営業日）。
+- 答え合わせは stockbot/record.py と同じルール（IN目安の指値・目標・損切り・20営業日）。
+- 右肩上がりの足切り（stockbot/trend_quality.py）も本番と同じ関数で、上位を選ぶ前に入れる。variants で
+  「足切りなし（off）」と段階ごと（loose / standard / strict）を一度に作れる（picks の variant 列）。
+  日足は10年分から、その日までの足で測る（本番は2年分を取るが、使うのは直近240本と移動平均だけなので同じ値）。
+- ShortTerm は 2026-12-22 にやめたので作らない（それまでの結果は backtest-results の picks.csv.gz に残る。
+  足切りつきの当てはめは tq_picks.csv.gz）。
 """
 from __future__ import annotations
 
@@ -22,6 +28,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from . import trend_quality as tq
+from .clock import holidays
 from .config import CFG
 from .market import calc_market_fit, calc_theme_score, ten_year_yield
 from .screen import (
@@ -128,6 +136,24 @@ def load(path: str) -> dict:
     return h
 
 
+def _holiday_array() -> np.ndarray:
+    return np.array(sorted(holidays()), dtype="datetime64[D]")
+
+
+def drop_holidays(h: dict) -> dict:
+    """yfinance の日足に入っている東証の休業日の行を外す（2017-07〜2018-12 に、値が動かない行が20日ほどある）。
+    休業日の表は 2015 年から（それより前は出来高0の行を外す: topix_series）。"""
+    keep = ~np.isin(h["dates"], _holiday_array())
+    if keep.all():
+        return h
+    out = dict(h)
+    out["dates"] = h["dates"][keep]
+    for k in ("O", "H", "L", "C", "V"):
+        if k in h:
+            out[k] = h[k][keep]
+    return out
+
+
 # ==========================================
 # 地合い（日報の日ごと）
 # ==========================================
@@ -228,7 +254,7 @@ def ticker_days(ticker: str, dates: np.ndarray, o, h, l, c, v, report_day: np.nd
 
 
 def judge(ticker: str, df: pd.DataFrame) -> pd.DataFrame:
-    """毎日の判定（足切り・Core/Watch・ShortTerm と、それぞれの売買の目安）。"""
+    """毎日の判定（足切り・Core/Watch と売買の目安）。"""
     c, o, h, l = df["close"], df["open"], df["high"], df["low"]
     ma5, ma10, ma25, ma75 = df["ma5"], df["ma10"], df["ma25"], df["ma75"]
     rsi, atr = df["rsi"], df["atr"]
@@ -281,15 +307,13 @@ def judge(ticker: str, df: pd.DataFrame) -> pd.DataFrame:
     edge += np.where(long_lower, 10, 0)
     edge = np.clip(edge, 0, 100).astype(int)
 
-    # 売買の目安（calc_entry_price / calc_take_profit / calc_stop_loss / calc_shortterm_tp）
+    # 売買の目安（calc_entry_price / calc_take_profit / calc_stop_loss）
     ok_e = np.isfinite(ma5) & np.isfinite(ma10) & np.isfinite(ma25)
     entry = np.where(ok_e, np.floor(ma5 * 0.2 + ma10 * 0.2 + ma25 * 0.6), np.nan)
     ok_tp = np.isfinite(df["high10"]) & np.isfinite(ma10)
     tp = np.where(ok_tp, np.floor(df["high10"] * 0.6 + ma10 * 0.4), np.floor(c))
     cands = np.vstack([df["low5"].to_numpy(), (ma25 * 0.985).to_numpy(), (c * 0.97).to_numpy()])
     sl = np.floor(np.nanmin(np.where(np.isfinite(cands), cands, np.inf), axis=0))
-    ok_tps = np.isfinite(df["high5"]) & np.isfinite(ma10)
-    tp_short = np.where(ok_tps, np.floor(df["high5"] * 0.5 + ma10 * 0.5), 0)
     risk = np.maximum(0, entry - sl)
     reward = np.maximum(0, tp - entry)
     rr = np.where((risk > 0) & (reward > 0), reward / np.where(risk > 0, risk, 1), 0.0)
@@ -299,31 +323,11 @@ def judge(ticker: str, df: pd.DataFrame) -> pd.DataFrame:
     cw = base & trend & pullback
     cls = np.where(cw & (edge >= L["core_min_edge"]), "core", np.where(cw & (edge >= L["watch_min_edge"]), "watch", ""))
 
-    # ShortTerm（detect_shortterm_patterns）
-    prev_c, prev_v = df["prev_close"], df["prev_vol"]
-    f1 = np.isfinite(o) & np.isfinite(h) & np.isfinite(l) & np.isfinite(c) & np.isfinite(prev_c) & np.isfinite(last) \
-        & np.isfinite(prev_v) & np.isfinite(ma75)
-    change = (c - prev_c) / prev_c
-    lower2 = np.where(c >= o, o, c) - l
-    p1 = f1 & (change <= -0.03) & (rng > 0) & (lower2 / rng.where(rng > 0, 1) >= 0.4) & (last >= prev_v * 2.0) & (c >= ma75)
-    f2 = np.isfinite(ma5) & np.isfinite(ma10) & np.isfinite(ma75) & np.isfinite(c) & rsi_f & np.isfinite(v20)
-    d5 = ((c - ma5).abs() / ma5).where(ma5 != 0, np.inf)
-    d10 = ((c - ma10).abs() / ma10).where(ma10 != 0, np.inf)
-    vr = (last / v20).where(v20 > 0, 1.0)
-    p2 = f2 & (rsi <= 34) & trend & ((d5 <= 0.025) | (d10 <= 0.025)) & (vr >= 0.85) & (vr <= 1.20)
-    sscore = np.where(p1, 60, 0) + np.where(p2, 40, 0) + np.where(trend, 10, 0)
-    short = base & (p1 | p2)
-
     out["base"] = base
     out["cls"] = cls
     out["edge_raw"] = edge
     out["edge"] = rr_edge
     out["entry"], out["tp"], out["sl"], out["rr"] = entry, tp, sl, rr
-    out["short"] = short
-    out["sscore"] = sscore
-    out["tp_short"] = tp_short
-    # 本番と同じ並び（" / ".join(sorted(...))）
-    out["patterns"] = np.where(p1 & p2, "RSIオーバーシュート / 下ヒゲ反発", np.where(p1, "下ヒゲ反発", np.where(p2, "RSIオーバーシュート", "")))
     out["price"] = np.where(np.isfinite(c), np.floor(c), 0)
     out["report_day"] = df["report_day"]
     return out
@@ -380,9 +384,21 @@ def _theme_fit_rank(sector: str, regime: str, edge: int) -> tuple[int, int, floa
     return theme, fit, float(edge * w[0] + theme * w[1] + fit * w[2])
 
 
+def default_variants() -> tuple[str, ...]:
+    """本番と同じ選び方: 足切りが filter ならその段階、そうでなければ足切りなし（off）。"""
+    s = tq.settings()
+    return (s["tier"],) if s["mode"] == "filter" else ("off",)
+
+
 def replay(h: dict, universe: pd.DataFrame, first_day: str, last_day: str, sample: int = 60,
-           seed: int = 20261217, log=print) -> dict:
-    """戻り値: {"picks": 候補ごとの結果, "pool": 同じ日の比べる相手の結果, "days": 日ごとの地合い}"""
+           seed: int = 20261217, log=print, variants: tuple[str, ...] | None = None) -> dict:
+    """戻り値: {"picks": 候補ごとの結果, "pool": 同じ日の比べる相手の結果, "days": 日ごとの地合い}
+
+    variants: 右肩上がりの足切りの入れ方（"off" = 足切りなし、"loose" / "standard" / "strict" = その段階で外す）。
+    既定は本番と同じ（default_variants）。picks の variant 列に、どの入れ方で選んだかが入る。
+    """
+    variants = tuple(variants or default_variants())
+    tq_s = tq.settings()
     dates = h["dates"]
     tickers = h["tickers"]
     col = {t: j for j, t in enumerate(tickers)}
@@ -398,16 +414,18 @@ def replay(h: dict, universe: pd.DataFrame, first_day: str, last_day: str, sampl
     reg["date"] = days
     reg = reg.set_index("date")
     rng = np.random.default_rng(seed)
-    hold, fill_days, short_days = R["hold_days"], R["fill_days"], R["short_days"]
+    hold, fill_days = R["hold_days"], R["fill_days"]
 
     tj = col.get(TOPIX_ETF)
     topix = None
+    bench = None
     if tj is not None:
         ok = np.isfinite(h["C"][:, tj])
         topix = pd.DataFrame({"open": h["O"][ok, tj], "close": h["C"][ok, tj]}, index=pd.DatetimeIndex(dates[ok]))
+        bench = topix["close"]
 
     uni = universe[universe["ticker"].isin(col)].reset_index(drop=True)
-    per = {}           # 銘柄 → (足のある日, o, h, l, c, 判定の表)
+    per = {}           # 銘柄 → (足のある日, o, h, l, c)
     cand_rows, pool_rows = [], []
     t0 = time.time()
     for ui, row in uni.iterrows():
@@ -427,32 +445,41 @@ def replay(h: dict, universe: pd.DataFrame, first_day: str, last_day: str, sampl
         if len(sel) == 0:
             continue
         sel = sel.assign(ticker=t, name=row["name"], sector=row["sector"], uorder=ui)
-        cand_rows.append(sel[(sel["cls"] != "") | sel["short"]])
-        pool_rows.append(sel[["ticker", "uorder", "entry", "tp", "sl", "tp_short", "report_day"]])
+        cand_rows.append(sel[sel["cls"] != ""])
+        pool_rows.append(sel[["ticker", "uorder", "entry", "tp", "sl", "report_day"]])
         if ui % 500 == 0:
             log(f"backtest: 判定 {ui}/{len(uni)} 銘柄（{time.time() - t0:.0f}秒）")
     cands = pd.concat(cand_rows) if cand_rows else pd.DataFrame()
     pool = pd.concat(pool_rows) if pool_rows else pd.DataFrame()
     log(f"backtest: 判定おわり（{time.time() - t0:.0f}秒）。候補の行 {len(cands)}、比べる相手の行 {len(pool)}")
 
-    def run_eval(t, rday, entry, tp, sl, kind):
+    tq_cache: dict = {}
+
+    def trend(t, day) -> dict:
+        """その日（日報の前の営業日）までの終値で測った右肩上がりの指標（本番と同じ関数）。"""
+        key = (t, day)
+        if key not in tq_cache:
+            d, *_, c_ = per[t]
+            k = int(np.searchsorted(d, np.datetime64(day, "D"), side="right"))
+            close = pd.Series(c_[:k], index=pd.DatetimeIndex(d[:k]))
+            tq_cache[key] = tq.evaluate(close, bench, tq_s)
+        return tq_cache[key]
+
+    def run_eval(t, rday, entry, tp, sl):
         d, o_, h_, l_, c_ = per[t]
         s = int(np.searchsorted(d, np.datetime64(rday, "D"), side="left"))
-        market_entry = kind == "short"
-        horizon = short_days if kind == "short" else hold
-        st, fi, fill, ei, ex = evaluate(o_, h_, l_, c_, s, entry, tp, sl, market_entry, horizon, fill_days)
+        st, fi, fill, ei, ex = evaluate(o_, h_, l_, c_, s, entry, tp, sl, False, hold, fill_days)
         ret = (ex / fill - 1) * 100 if st in (ST_TP, ST_SL, ST_TIME) else np.nan
-        # 単純に「日報の日の寄りで買って、20（短期は3）営業日目の引けで売る」
-        hzn = short_days if kind == "short" else hold
-        simple = (c_[s + hzn - 1] / o_[s] - 1) * 100 if s + hzn - 1 < len(c_) else np.nan
+        # 単純に「日報の日の寄りで買って、20営業日目の引けで売る」
+        simple = (c_[s + hold - 1] / o_[s] - 1) * 100 if s + hold - 1 < len(c_) else np.nan
         tpx = tpx_simple = np.nan
         if topix is not None:
             if st in (ST_TP, ST_SL, ST_TIME):
                 a, b = pd.Timestamp(d[fi]), pd.Timestamp(d[ei])
                 if a in topix.index and b in topix.index:
                     tpx = (topix.at[b, "close"] / topix.at[a, "open"] - 1) * 100
-            if s + hzn - 1 < len(c_):
-                a, b = pd.Timestamp(d[s]), pd.Timestamp(d[s + hzn - 1])
+            if s + hold - 1 < len(c_):
+                a, b = pd.Timestamp(d[s]), pd.Timestamp(d[s + hold - 1])
                 if a in topix.index and b in topix.index:
                     tpx_simple = (topix.at[b, "close"] / topix.at[a, "open"] - 1) * 100
         return {
@@ -461,39 +488,43 @@ def replay(h: dict, universe: pd.DataFrame, first_day: str, last_day: str, sampl
             "simple": simple, "topix": tpx, "topix_simple": tpx_simple,
         }
 
-    # 日ごとに、本番と同じ並べ方で上位を選ぶ
+    # 日ごとに、本番と同じ並べ方で上位を選ぶ（右肩上がりの足切りは上位を選ぶ前）
     picks, pool_out = [], []
     t0 = time.time()
     by_day = dict(tuple(cands.groupby(level=0))) if len(cands) else {}
     pool_by_day = dict(tuple(pool.groupby(level=0))) if len(pool) else {}
+    eval_cache: dict = {}
     for n_day, day in enumerate(days):
         ts = pd.Timestamp(day)
         regime = reg.at[day, "regime"] if day in reg.index else "neutral"
         g = by_day.get(ts)
-        chosen = {"core": [], "watch": [], "short": []}
+        rows = []
         if g is not None:
-            rows = []
             for _, r in g.iterrows():
-                if r["cls"]:
-                    theme, fit, fr = _theme_fit_rank(r["sector"], regime, int(r["edge"]))
-                    rows.append((r["cls"], -fr, r["uorder"], r, theme, fit, fr))
+                theme, fit, fr = _theme_fit_rank(r["sector"], regime, int(r["edge"]))
+                rows.append((r["cls"], -fr, r["uorder"], r, theme, fit, fr))
+        need_tq = any(v != "off" for v in variants)
+        for variant in variants:
             for kind, top in (("core", L["max_core"]), ("watch", L["max_watch"])):
-                lst = sorted([x for x in rows if x[0] == kind], key=lambda x: (x[1], x[2]))[:top]
-                chosen[kind] = [(x[3], {"theme": x[4], "fit": x[5], "final_rank": x[6]}) for x in lst]
-            sh = g[g["short"]].sort_values(["sscore", "uorder"], ascending=[False, True], kind="stable").head(L["max_short"])
-            chosen["short"] = [(r, {}) for _, r in sh.iterrows()]
-        for kind, lst in chosen.items():
-            for rank, (r, extra) in enumerate(lst, 1):
-                tp = r["tp_short"] if kind == "short" else r["tp"]
-                entry = np.nan if kind == "short" else r["entry"]
-                sl = np.nan if kind == "short" else r["sl"]
-                res = run_eval(r["ticker"], r["report_day"], entry, tp, sl, kind)
-                picks.append({
-                    "data_date": str(day), "date": str(np.datetime64(r["report_day"], "D")), "list": kind, "rank": rank,
-                    "ticker": r["ticker"], "name": r["name"], "sector": r["sector"], "regime": regime,
-                    "edge": int(r["edge"]), "score": int(r["sscore"]), "patterns": r["patterns"],
-                    "price": r["price"], "entry": entry, "tp": tp, "sl": sl, "rr": r["rr"], **extra, **res,
-                })
+                pool_k = [x for x in rows if x[0] == kind]
+                if variant != "off" and tq_s.get(f"apply_{kind}", True):
+                    pool_k = [x for x in pool_k if trend(x[3]["ticker"], day)["pass"][variant]]
+                lst = sorted(pool_k, key=lambda x: (x[1], x[2]))[:top]
+                for rank, x in enumerate(lst, 1):
+                    r = x[3]
+                    key = (r["ticker"], day)
+                    if key not in eval_cache:
+                        eval_cache[key] = run_eval(r["ticker"], r["report_day"], r["entry"], r["tp"], r["sl"])
+                    m = trend(r["ticker"], day) if need_tq else {}
+                    picks.append({
+                        "variant": variant, "data_date": str(day), "date": str(np.datetime64(r["report_day"], "D")),
+                        "list": kind, "rank": rank, "ticker": r["ticker"], "name": r["name"], "sector": r["sector"],
+                        "regime": regime, "edge": int(r["edge"]), "price": r["price"], "entry": r["entry"], "tp": r["tp"],
+                        "sl": r["sl"], "rr": r["rr"], "theme": x[4], "fit": x[5], "final_rank": x[6],
+                        "tq_annual": m.get("annual"), "tq_r2": m.get("r2"), "tq_recent": m.get("recent_share"),
+                        "tq_dd": m.get("max_dd"), **{f"tq_{k}": m["pass"][k] for k in (tq.TIERS if m else ())},
+                        **eval_cache[key],
+                    })
         # 比べる相手: その日に足切りを通った銘柄から（多ければ sample 銘柄をくじ引き）。同じルールで答え合わせ
         pg = pool_by_day.get(ts)
         if pg is not None and len(pg):
@@ -502,13 +533,9 @@ def replay(h: dict, universe: pd.DataFrame, first_day: str, last_day: str, sampl
                 idx = rng.choice(idx, size=sample, replace=False)
             for i in idx:
                 r = pg.iloc[i]
-                for kind in ("cw", "short"):
-                    tp = r["tp_short"] if kind == "short" else r["tp"]
-                    entry = np.nan if kind == "short" else r["entry"]
-                    sl = np.nan if kind == "short" else r["sl"]
-                    res = run_eval(r["ticker"], r["report_day"], entry, tp, sl, kind)
-                    pool_out.append({"data_date": str(day), "date": str(np.datetime64(r["report_day"], "D")),
-                                     "kind": kind, "ticker": r["ticker"], "regime": regime, **res})
+                res = run_eval(r["ticker"], r["report_day"], r["entry"], r["tp"], r["sl"])
+                pool_out.append({"data_date": str(day), "date": str(np.datetime64(r["report_day"], "D")),
+                                 "kind": "cw", "ticker": r["ticker"], "regime": regime, **res})
         if n_day % 250 == 0:
             log(f"backtest: 日報 {n_day}/{len(days)} 日（{time.time() - t0:.0f}秒）")
     return {"picks": pd.DataFrame(picks), "pool": pd.DataFrame(pool_out), "days": reg.reset_index()}
@@ -529,8 +556,10 @@ def main(argv: list[str]) -> int:
         first_day = argv[3] if len(argv) > 3 else "2017-04-03"
         last_day = argv[4] if len(argv) > 4 else "2025-12-25"
         outdir.mkdir(parents=True, exist_ok=True)
-        h = load(hist)
-        res = replay(h, load_universe(), first_day, last_day)
+        variants = tuple(argv[5].split(",")) if len(argv) > 5 else None
+        sample = int(argv[6]) if len(argv) > 6 else 60        # 比べる相手のくじ引きの数（0 なら作らない）
+        h = drop_holidays(load(hist))
+        res = replay(h, load_universe(), first_day, last_day, sample=sample, variants=variants)
         res["picks"].to_csv(outdir / "picks.csv.gz", index=False)
         res["pool"].to_csv(outdir / "pool.csv.gz", index=False)
         res["days"].to_csv(outdir / "days.csv", index=False)

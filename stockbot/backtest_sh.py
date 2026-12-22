@@ -1,4 +1,4 @@
-"""過去の答え合わせ（6通目・新天地流）: shintenchi.screen を過去の日に当てはめて、買い候補・底打ち候補の成績を出す。
+"""過去の答え合わせ（新天地流。いまの3通目、2026-12-22 までは6通目）: shintenchi.screen を過去の日に当てはめて、買い候補・底打ち候補の成績を出す。
 
 GitHub Actions の中で動かす（.github/workflows/backtest_sh.yml）:
     python -m stockbot.backtest_sh weekly WEEKLY.npz                  … 約20年分の週足（今の銘柄リスト）

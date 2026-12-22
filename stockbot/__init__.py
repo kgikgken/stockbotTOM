@@ -6,8 +6,10 @@
 - data.py      … 銘柄リスト・決算日の読み込み、株価の取得（yfinance）
 - indicators.py… 移動平均・RSI・ATR
 - market.py    … 地合いスコア・強いセクター
-- screen.py    … 足切り・押し目のスコア・Core/Watch/ShortTerm
-- report.py    … LINE の文面
+- screen.py    … 足切り・押し目のスコア・Core/Watch
+- trend_quality.py … 右肩上がりの足切り（Core/Watch）
+- fib.py       … フィボナッチ23.6%の枠（来た・来そう）
+- report.py    … LINE の文面（3通）
 - notify.py    … LINE への送信
 - pipeline.py  … 日報を作る流れ
 - run.py       … 入口（いつ送るか・記録・失敗時の停止）

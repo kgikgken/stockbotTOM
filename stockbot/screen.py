@@ -1,6 +1,7 @@
-"""スクリーニング: 足切り → 押し目の判定とスコア（Core/Watch） → 短期パターン（ShortTerm）。
+"""スクリーニング: 足切り → 押し目の判定とスコア（Core/Watch） → 右肩上がりの足切り（Core/Watch）。
 
-判定の中身は 2025-11-26 版の main.py のまま（数字は config.toml に出した）。
+押し目の判定の中身は 2025-11-26 版の main.py のまま（数字は config.toml に出した）。
+2026-12-22: 右肩上がりの足切り（stockbot/trend_quality.py）を足し、ShortTerm（短期パターン）をやめた。
 """
 from __future__ import annotations
 
@@ -11,10 +12,13 @@ import pandas as pd
 
 import shintenchi
 
+from . import trend_quality as tq
 from .config import CFG
-from .data import HISTORY_BATCH, fetch_histories, fetch_history
+from .data import HISTORY_BATCH, fetch_histories, fetch_history, trim_to
 from .indicators import safe_float
 from .market import calc_final_rank, calc_market_fit, calc_theme_score
+
+TOPIX_ETF = "1306.T"
 
 F = CFG["filters"]
 MIN_AVG_TURNOVER = F["min_avg_turnover"]
@@ -382,22 +386,6 @@ def calc_entry_price(df: pd.DataFrame) -> int:
     return int(entry)
 
 
-def calc_shortterm_tp(df: pd.DataFrame) -> int:
-    """
-    短期TP（1〜3日リバウンド想定）
-    TP_short = 直近5日高値×0.5 + 10MA×0.5
-    """
-    last = df.iloc[-1]
-    ma10 = safe_float(last.get("ma10", np.nan))
-    recent_high = safe_float(df["close"].tail(5).max())
-
-    if not np.isfinite(recent_high) or not np.isfinite(ma10):
-        return 0
-
-    tp_short = recent_high * 0.5 + ma10 * 0.5
-    return int(tp_short)
-
-
 def calc_risk_reward(entry: int, tp: int, sl: int) -> float:
     """
     単純なRR比（利幅 / 損幅）。0以下の場合は0扱い。
@@ -417,67 +405,70 @@ def calc_risk_reward(entry: int, tp: int, sl: int) -> float:
 
 
 # ==========================================
-# 短期パターン検出（ShortTerm）
+# 右肩上がりの足切り（Core/Watch）
 # ==========================================
 
-def detect_shortterm_patterns(df: pd.DataFrame) -> list[str]:
-    patterns: list[str] = []
-    if len(df) < 3:
-        return patterns
+def apply_trend_quality(core_rows: list[dict], watch_rows: list[dict], cutoff=None,
+                        log=print) -> tuple[list[dict], list[dict], dict]:
+    """絞る前の Core/Watch 候補に右肩上がりの指標を付け、mode = "filter" なら通らない候補を外す。
 
-    last = df.iloc[-1]
-    prev = df.iloc[-2]
-
-    o = safe_float(last["Open"])
-    h = safe_float(last["High"])
-    l = safe_float(last["Low"])
-    c = safe_float(last["Close"])
-    prev_close = safe_float(prev["Close"])
-    vol = df["Volume"].astype(float)
-    v_last = safe_float(vol.iloc[-1])
-    v_prev = safe_float(vol.iloc[-2])
-    v20 = safe_float(vol.tail(20).mean())
-
-    ma5 = safe_float(last.get("ma5", np.nan))
-    ma10 = safe_float(last.get("ma10", np.nan))
-    ma75 = safe_float(last.get("ma75", np.nan))
-    rsi = safe_float(last.get("rsi", np.nan))
-
-    # パターン① 下ヒゲ反発
-    if all(np.isfinite(v) for v in [o, h, l, c, prev_close, v_last, v_prev, ma75]):
-        change = (c - prev_close) / prev_close
-        body = c - o
-        range_ = h - l
-        lower_shadow = (o if c >= o else c) - l
-        if (
-            change <= -0.03 and          # 実体で-3％以上
-            range_ > 0 and
-            lower_shadow / range_ >= 0.4 and
-            v_last >= v_prev * 2.0 and   # 出来高2倍以上
-            c >= ma75                    # 崩壊は除外
-        ):
-            patterns.append("下ヒゲ反発")
-
-    # パターン② RSIオーバーシュート＋MA5/10
-    if all(np.isfinite(v) for v in [ma5, ma10, ma75, c, rsi, v20]):
-        # 短期はやや広めに拾う（勝ちやすさと件数のバランス）
-        if rsi <= 34:
-            dist5 = abs(c - ma5) / ma5 if ma5 != 0 else np.inf
-            dist10 = abs(c - ma10) / ma10 if ma10 != 0 else np.inf
-            vol_ratio = v_last / v20 if v20 > 0 else 1.0
-
-            if (
-                passes_trend(df) and
-                (dist5 <= 0.025 or dist10 <= 0.025) and  # MA5/10近辺（±2.5%）
-                0.85 <= vol_ratio <= 1.20                # 出来高は平常〜やや増
-            ):
-                patterns.append("RSIオーバーシュート")
-
-    return sorted(set(patterns))
+    日足は候補の銘柄だけ period（既定2年）分を取る（取り方は新天地流と同じ shintenchi.fetch_daily）。
+    候補の日足が min_coverage（8割）未満しか取れなかった日は、外さずに休む（info["skipped"]）。
+    戻り値: (Core, Watch, 記録用のまとめ)
+    """
+    s = tq.settings()
+    mode, tier = s["mode"], s["tier"]
+    info = {"mode": mode, "tier": tier}
+    if mode == "off":
+        return core_rows, watch_rows, info
+    targets = (core_rows if s["apply_core"] else []) + (watch_rows if s["apply_watch"] else [])
+    tickers = list(dict.fromkeys(r["ticker"] for r in targets))
+    info.update(candidates=len(targets), core_before=len(core_rows), watch_before=len(watch_rows))
+    frames = {}
+    if tickers:
+        want = tickers + ([TOPIX_ETF] if s["drawdown_basis"] == "topix" else [])
+        try:
+            # min_rows=1: 上場して日が浅い銘柄は「取れなかった」に数えず、「240本ない」で外す
+            frames = shintenchi.fetch_daily(want, period=s["period"], min_rows=1)
+        except Exception as e:
+            log(f"trend_quality: 日足の取得に失敗: {e!r}"[:200])
+            frames = {}
+        frames = {t: trim_to(df, cutoff) for t, df in frames.items()}
+    bench = None
+    if s["drawdown_basis"] == "topix" and frames.get(TOPIX_ETF) is not None:
+        bench = frames[TOPIX_ETF]["Close"]
+    fetched = sum(1 for t in tickers if frames.get(t) is not None and len(frames[t]))
+    coverage = fetched / len(tickers) if tickers else 1.0
+    skipped = bool(tickers) and coverage < s["min_coverage"]
+    for r in targets:
+        df = frames.get(r["ticker"])
+        r["tq"] = tq.evaluate(df["Close"] if df is not None and len(df) else None, bench, s)
+        if mode == "mark":
+            r["tq_line"] = tq.line(r["tq"], tier)
+    removed = []
+    if mode == "filter" and not skipped:
+        kept = {}
+        for key, rows, apply in (("core", core_rows, s["apply_core"]), ("watch", watch_rows, s["apply_watch"])):
+            kept[key] = []
+            for r in rows:
+                if apply and not r["tq"]["pass"][tier]:
+                    removed.append({"ticker": r["ticker"], "name": r["name"], "class": key, "why": r["tq"]["why"]})
+                else:
+                    kept[key].append(r)
+        core_rows, watch_rows = kept["core"], kept["watch"]
+    passed = sum(1 for r in targets if r["tq"]["pass"][tier])
+    info.update(fetched=fetched, coverage=round(coverage, 3), skipped=skipped, passed=passed, removed=removed,
+                removed_core=sum(1 for x in removed if x["class"] == "core"),
+                removed_watch=sum(1 for x in removed if x["class"] == "watch"))
+    log(f"trend_quality: {mode}・{tier} 候補 {len(targets)}（Core {len(core_rows) + info['removed_core']}・"
+        f"Watch {len(watch_rows) + info['removed_watch']}）/ 日足 {fetched} / {tq.TIER_NAMES[tier]}を通過 {passed} / "
+        f"外した {len(removed)}（Core {info['removed_core']}・Watch {info['removed_watch']}）"
+        f"{' / 日足が足りないので今日は休み' if skipped else ''}")
+    return core_rows, watch_rows, info
 
 
 # ==========================================
-# スクリーニング（中期＋短期）
+# スクリーニング
 # ==========================================
 
 def classify_core_watch(entry_edge: int) -> str | None:
@@ -488,12 +479,14 @@ def classify_core_watch(entry_edge: int) -> str | None:
     return None
 
 
-def screen_all(market: dict, refs: Refs, cutoff=None) -> tuple[list[dict], list[dict], list[dict], dict]:
+def screen_all(market: dict, refs: Refs, cutoff=None) -> tuple[list[dict], list[dict], dict]:
+    """戻り値: (Core, Watch, extras)。extras は新天地流・フィボナッチ・記録に渡すもの。"""
     core_rows: list[dict] = []
     watch_rows: list[dict] = []
-    short_rows: list[dict] = []
     # 新天地流に渡す日足（流動性だけ満たした銘柄。値動きの荒さでは落とさない＝放れを拾うため）
     liquid: dict = {}
+    # 足切り（流動性・値動き・決算・信用）を全部通った銘柄（フィボナッチの枠に使う）
+    hard_ok: list[str] = []
     # 新天地流の地合い（騰落レシオ・新高値新安値など）は、取れた全銘柄から数える
     breadth = shintenchi.BreadthCollector()
     # 取れた銘柄の数（取得不足の検知用）と、答え合わせ用の日足
@@ -529,6 +522,7 @@ def screen_all(market: dict, refs: Refs, cutoff=None) -> tuple[list[dict], list[
             continue
         if not passes_credit_risk(ticker, df, refs.credit):
             continue
+        hard_ok.append(ticker)
 
         volume_state = analyze_volume_state(df)
         candle = analyze_candle(df)
@@ -593,62 +587,19 @@ def screen_all(market: dict, refs: Refs, cutoff=None) -> tuple[list[dict], list[
                 else:
                     watch_rows.append(rec)
 
-        # ---------- 短期（ShortTerm） ----------
-        st_patterns = detect_shortterm_patterns(df)
-
-        if st_patterns:
-            last = df.iloc[-1]
-            price = safe_float(last["close"])
-            ma5 = safe_float(last.get("ma5", np.nan))
-            ma10 = safe_float(last.get("ma10", np.nan))
-            atr = safe_float(last.get("atr", np.nan))
-
-            # シンプルなスコア付け
-            score = 0
-            if "下ヒゲ反発" in st_patterns:
-                score += 60
-            if "RSIオーバーシュート" in st_patterns:
-                score += 40
-            if passes_trend(df):
-                score += 10
-
-            # 1〜3日イメージの値幅（MA5/MA10付近＋ATRの1/3）
-            if np.isfinite(price) and np.isfinite(ma5) and np.isfinite(ma10) and np.isfinite(atr):
-                base_low = min(ma5, ma10)
-                base_high = max(ma5, ma10)
-                range_low = int(base_low)
-                range_high = int(base_high + atr / 3.0)
-            elif np.isfinite(price):
-                range_low = int(price * 1.01)
-                range_high = int(price * 1.03)
-            else:
-                range_low = range_high = 0
-
-            tp_short = calc_shortterm_tp(df)
-
-            short_rows.append(
-                {
-                    "ticker": ticker,
-                    "name": name,
-                    "sector": sector,
-                    "price": int(price) if np.isfinite(price) else 0,
-                    "patterns": " / ".join(sorted(set(st_patterns))),
-                    "score": score,
-                    "range_low": range_low,
-                    "range_high": range_high,
-                    "tp_short": tp_short,
-                }
-            )
+    # 右肩上がりの足切り（上位に絞る前。外した枠には次の順位が繰り上がる）
+    core_rows, watch_rows, tq_info = apply_trend_quality(core_rows, watch_rows, cutoff)
 
     core_rows = sorted(core_rows, key=lambda x: x["final_rank"], reverse=True)[:L["max_core"]]
     watch_rows = sorted(watch_rows, key=lambda x: x["final_rank"], reverse=True)[:L["max_watch"]]
-    short_rows = sorted(short_rows, key=lambda x: x["score"], reverse=True)[:L["max_short"]]
 
     extras = {
         "liquid": liquid,
+        "hard_ok": hard_ok,
         "breadth": breadth,
         "frames": frames,
         "n_universe": n_universe,
         "n_fetched": n_fetched,
+        "trend_quality": tq_info,
     }
-    return core_rows, watch_rows, short_rows, extras
+    return core_rows, watch_rows, extras
