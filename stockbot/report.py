@@ -59,13 +59,14 @@ def build_three_line_summary(market: dict, top_sector_name: str, core: list[dict
     else:
         lines.append("・セクターは全面的に重く、方向感は出にくい。")
 
+    # 新天地流（長く持つ枠）は3通目にあるので、ここでは Core とフィボナッチのことだけを書く
     if core or fib_rows:
         parts = [f"{name} {len(rows)}銘柄" for name, rows in (("Core", core), ("フィボナッチ", fib_rows)) if rows]
-        lines.append(f"・買う目安が出たのは {'・'.join(parts)}。Watchは見張り。")
+        lines.append(f"・買う目安は {'・'.join(parts)}（長く持つ枠は3通目）。")
     elif watch or fib_watch:
-        lines.append("・買う目安に届いた銘柄はなし。見張りの銘柄が止まるのを待つ。")
+        lines.append("・Coreとフィボナッチに買う目安はなし。見張りの銘柄が止まるのを待つ（長く持つ枠は3通目）。")
     else:
-        lines.append("・条件が揃うまで待ち優位。ポジション調整と観察がメイン。")
+        lines.append("・Coreとフィボナッチは候補なし。条件が揃うまで待ち優位（長く持つ枠は3通目）。")
 
     return lines
 
@@ -107,7 +108,7 @@ def core_section(core: list[dict], tq_info: dict | None = None) -> list[str]:
     if core:
         for i, r in enumerate(core, 1):
             lines.append(f"{i}. {r['ticker']} {r['name']} / {r['sector']}")
-            lines.append(f"   IN目安: {r['entry_price']}円（今の株価）")
+            lines.append(f"   IN目安: {r['entry_price']}円（前日の終値）")
             lines.append(_levels_line(r, r["entry_price"]))
             for x in (_shape_line(r), r.get("tq_line"), r.get("sh_warn")):
                 if x:
@@ -148,7 +149,7 @@ def fib_section(fib_result: dict | None, fib_error: str = "") -> list[str]:
     lines.append("◇ 止まった（買う目安）")
     for i, r in enumerate(rows, 1):
         lines.append(f"{i}. {r['ticker']} {r['name']} / {r['sector']}")
-        lines.append(f"   IN目安: {r['entry']}円（今の株価・位置 {r['pos'] * 100:.0f}%）")
+        lines.append(f"   IN目安: {r['entry']}円（前日の終値・位置 {r['pos'] * 100:.0f}%）")
         lines.append(_levels_line(r, r["entry"], "TP目安(50%)"))
         lines.append(f"   上げの波: {round(r['low'])}円 → {round(r['high'])}円（+{r['swing'] * 100:.0f}%） / "
                      f"下げの途中のRSI {r['rsi_low']:.0f}")

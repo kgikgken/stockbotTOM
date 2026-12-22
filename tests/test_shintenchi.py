@@ -343,6 +343,10 @@ def test_right_side_list_takes_only_the_right_side(monkeypatch):
         monkeypatch.setattr(sh.weekly, "analyze_weekly", lambda w, s=stage: {"ok": True, "stage": s, "tops": [], "bottoms": []})
         rec = sh.evaluate("1111.T", "A", "機械", d, None)
         assert (rec["bottom"] is not None) == ok and rec["not_right"] == (not ok), stage
+    monkeypatch.setattr(sh.weekly, "analyze_weekly", lambda w: {"ok": True, "stage": "下降", "tops": [], "bottoms": []})
+    text = sh.build_message(sh.screen({"1111.T": ("A", "機械", d)}, {}, log=lambda m: None))
+    assert "1. 1111.T A（下降）: 明けの明星" in text
+    monkeypatch.setattr(sh.weekly, "analyze_weekly", lambda w: {"ok": True, "stage": "もみ合い", "tops": [], "bottoms": []})
     res = sh.screen({"1111.T": ("A", "機械", d)}, {}, log=lambda m: None)
     assert res["bottoms"] == [] and res["n_not_right"] == 1 and res["n_too_high"] == 0
 
