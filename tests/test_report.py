@@ -43,9 +43,9 @@ def test_three_messages_with_warning_on_core(monkeypatch):
     assert len(msgs) == 3
     assert msgs[0].startswith("📅 2026-12-18 stockbotTOM 日報")
     assert "◆ 今日の相場3行まとめ" in msgs[0] and CORE_TITLE in msgs[0]               # 1通目＝まとめ＋Core
-    assert "・買う目安が出たのは Core 2銘柄。Watchは見張り。" in msgs[0]
+    assert "・買う目安は Core 2銘柄（長く持つ枠は3通目）。" in msgs[0]
     core_msg = msgs[0].split(CORE_TITLE)[1]
-    assert "   IN目安: 1000円（今の株価）\n   TP目安: 1060円（+6.0%） / SL目安: 970円（-3.0%） / RR: 2.0\n" in core_msg
+    assert "   IN目安: 1000円（前日の終値）\n   TP目安: 1060円（+6.0%） / SL目安: 970円（-3.0%） / RR: 2.0\n" in core_msg
     assert "   1年の上がり方: 年+42% / きれいさ 0.91 / RSI 52\n" in core_msg
     assert "⚠ 新天地流: 週足は天井圏（相場の一生の右側） / 高値圏で値動きが荒い" in core_msg
     block_2222 = core_msg.split("2222.T")[1]
@@ -78,7 +78,7 @@ def test_watch_shows_the_sign_to_wait_for_and_no_levels(monkeypatch):
     monkeypatch.setattr(pipeline, "fetch_daily_1y", lambda extras, cutoff=None: ({}, ""))
     monkeypatch.setattr(pipeline, "run_shintenchi", lambda extras, cutoff=None, daily_1y=None: (None, "x"))
     msgs = pipeline.build_report(refs=_refs(), today="2026-12-24").messages
-    assert "・買う目安に届いた銘柄はなし。見張りの銘柄が止まるのを待つ。" in msgs[0]
+    assert "・Coreとフィボナッチに買う目安はなし。見張りの銘柄が止まるのを待つ（長く持つ枠は3通目）。" in msgs[0]
     assert "今日は買う目安に届いた銘柄なし。" in msgs[0].split(CORE_TITLE)[1]
     watch = msgs[1].split(FIB_TITLE)[0]
     assert "1. 1111.T テスト / 機械\n   現値: 1000円 / 25日線: 996円\n   止まる合図: 1000円より高く終わる陽線\n" in watch
@@ -115,11 +115,11 @@ def test_fib_section_shows_levels_only_for_the_stopped(monkeypatch):
     monkeypatch.setattr(pipeline, "fetch_daily_1y", lambda extras, cutoff=None: (daily, ""))
     monkeypatch.setattr(pipeline, "run_shintenchi", lambda extras, cutoff=None, daily_1y=None: (None, "x"))
     rep = pipeline.build_report(refs=_refs(), today="2026-12-22")
-    assert "・買う目安が出たのは フィボナッチ 1銘柄。Watchは見張り。" in rep.messages[0]
+    assert "・買う目安は フィボナッチ 1銘柄（長く持つ枠は3通目）。" in rep.messages[0]
     text = rep.messages[1].split(FIB_TITLE)[1]
     assert "1111.T" not in text                                    # 足切りを通っていない銘柄は出さない
     stopped, watching = text.split("◇ 見張り（まだ止まっていない）")
-    assert "◇ 止まった（買う目安）\n1. 9768.T いであ / サービス業\n   IN目安: 3205円（今の株価・位置 22%）\n" in stopped
+    assert "◇ 止まった（買う目安）\n1. 9768.T いであ / サービス業\n   IN目安: 3205円（前日の終値・位置 22%）\n" in stopped
     assert "   TP目安(50%): 3470円（+8.3%） / SL目安: 3112円（-2.9%） / RR: 2.8\n" in stopped
     assert "   上げの波: 2990円 → 3950円（+32%） / 下げの途中のRSI " in stopped
     assert "・2222.T B【来た】現値 3257円 / 23.6%の線 3217円 / RSI " in watching and "目安" not in watching

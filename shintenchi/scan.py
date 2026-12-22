@@ -355,7 +355,7 @@ def _yen(x: float) -> str:
 def build_message(result: Optional[dict], error: str = "") -> str:
     lines: List[str] = ["◆ 相場の一生チェック（新天地流）"]
     if result is None:
-        lines.append("今日はエラーで作れませんでした（本命・注目・短期には影響なし）。")
+        lines.append("今日はエラーで作れませんでした（Core・Watch・フィボナッチには影響なし）。")
         if error:
             lines.append(f"理由: {error[:120]}")
         return "\n".join(lines)
@@ -385,7 +385,7 @@ def build_message(result: Optional[dict], error: str = "") -> str:
         lines.append("")
         lines.append("◇ 右側のピンポイント（慎重に・小さく）")
         for i, r in enumerate(result["bottoms"], 1):
-            lines.append(f"{i}. {r['ticker']} {r['name']}: {r['kind']}")
+            lines.append(f"{i}. {r['ticker']} {r['name']}（{r['stage']}）: {r['kind']}")
             lines.append(f"   現値: {_yen(r['price'])}円 / 損切り: {_yen(r['sl'])}円 / 目標: {_yen(r['tp'])}円")
     st = result["stages"]
     if st:
