@@ -307,12 +307,13 @@ def analyze_weekly(w_raw: Optional[pd.DataFrame]) -> dict:
     if "double_top" in tri or "triple_top" in tri:
         wc["tops"].append("週足の2番天井からネックライン割れ")
 
-    if lh or bb or sc or rt or asc:
-        stage = "上昇初期"   # 何年も抜けなかった高値・長い底練りを抜けたばかり、またはその押し目
+    # 天井圏・下降を先に決める。高値を抜けていても、大きく上げた後で値動きが荒ければ「抜けたばかり」とは見ない（2026-12-23）
+    if _ok(vr, runup) and near_top and vr >= TOP_VOL_RATIO and runup >= TOP_RUNUP:
+        stage = "天井圏"     # 大きく上げた後、高値圏で値動きが荒い
     elif _ok(m26, slope26) and last < m26 and slope26 < -0.01 and (not np.isfinite(m52) or last < m52):
         stage = "下降"
-    elif _ok(vr, runup) and near_top and vr >= TOP_VOL_RATIO and runup >= TOP_RUNUP:
-        stage = "天井圏"     # 大きく上げた後、高値圏で値動きが荒い
+    elif lh or bb or sc or rt or asc:
+        stage = "上昇初期"   # 何年も抜けなかった高値・長い底練りを抜けたばかり、またはその押し目
     elif _ok(pos_long, slope26, base26) and pos_long <= 0.35 and abs(slope26) <= 0.015 and base26 <= 0.35:
         stage = "底練り"     # 長い目で見た安値圏で値動きが小さく、26週線が横ばい
     elif _ok(m26, slope26) and last > m26 and slope26 > 0 and np.isfinite(slope26_13w) and slope26_13w <= 0:

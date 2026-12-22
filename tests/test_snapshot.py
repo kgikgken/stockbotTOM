@@ -115,7 +115,8 @@ def test_messages_match_the_snapshot(monkeypatch):
     assert len(rep.messages) == 3
     tqi = rep.extras["trend_quality"]
     assert tqi["mode"] == "filter" and tqi["candidates"] > 0 and not tqi["skipped"]
-    assert len(rep.core) + len(rep.watch) > 0                    # 外す側は tests/test_trend_quality.py で確かめる
+    assert rep.core and rep.watch                                # 外す側は tests/test_trend_quality.py で確かめる
+    assert all(r["rr"] >= 1.5 and r["rsi"] >= 40 for r in rep.core + rep.watch)
     assert rep.fib_result is not None and rep.fib_result["n_checked"] > 0
     assert "S0001.T" not in "".join(rep.messages[:2])           # 決算の3日前なので出ない
     if os.getenv("UPDATE_SNAPSHOT") or not SNAP.exists():

@@ -94,27 +94,28 @@ def test_same_picks_as_screen_all(hist, monkeypatch):
     monkeypatch.setattr(shintenchi.scan.time, "sleep", lambda s: None)
     assert backtest.default_variants() == ("standard",)
     refs = Refs(universe=uni, earnings=pd.DataFrame(), credit=pd.DataFrame())
-    days = [idx[k] for k in range(300, N_BARS - 1, 7)]
+    days = [idx[k] for k in range(300, N_BARS - 1, 13)]
     res = backtest.replay(h, uni, str(days[0].date()), str(days[-1].date()), sample=0, log=lambda m: None,
                           variants=("off", "standard"))
     picks = res["picks"]
-    regimes = res["days"].set_index("date")["regime"]
-    off = picks[picks["variant"] == "off"]
-    with_picks = sorted(set(off["data_date"]) & {str(d.date()) for d in days})
-    test_days = [d for d in days if str(d.date()) in with_picks] + days[:3]
-    n_picks = n_removed = 0
-    for t in test_days:
+    n_picks = {"core": 0, "watch": 0}
+    n_removed = 0
+    for t in days:
         state.update(t=t, D=idx[idx.get_loc(t) + 1])
-        regime = regimes[np.datetime64(t.date(), "D")]
-        core, watch, extras = screen.screen_all({"regime": regime}, refs, cutoff=t.date())
-        prod = [(r["class"], r["ticker"], r["entry_price"], r["tp"], r["sl"], r["entry_edge"]) for r in core + watch]
+        core, watch, extras = screen.screen_all({"regime": "neutral"}, refs, cutoff=t.date())
+        prod = [(r["class"], r["ticker"], r["entry_price"], r["tp"], r["sl"], round(r["rr"], 9), r["rsi"])
+                for r in core + watch]
         day = picks[(picks["data_date"] == str(t.date())) & (picks["variant"] == "standard")]
-        mine = [(r.list, r.ticker, r.entry, r.tp, r.sl, r.edge) for r in day.itertuples()]
+        mine = [(r.list, r.ticker, r.entry, r.tp, r.sl, round(r.rr, 9), round(r.rsi, 1)) for r in day.itertuples()]
         assert prod == mine, t
-        n_picks += len(mine)
+        for r in core + watch:
+            n_picks[r["class"]] += 1
+            assert r["rr"] >= 1.5 and r["rsi"] >= 40
         n_removed += len(extras["trend_quality"]["removed"])
-    assert n_picks >= 3 and n_removed >= 3                 # 通った候補も外した候補もある
-    assert len(off) > len(picks[picks["variant"] == "standard"])
+    assert min(n_picks.values()) >= 3 and n_removed >= 3   # Core も Watch も、外した候補もある
+    assert len(picks[picks["variant"] == "off"]) > len(picks[picks["variant"] == "standard"])
+    for _, g in picks[picks["variant"] == "standard"].groupby(["data_date", "list"]):
+        assert g["tq_r2"].is_monotonic_decreasing          # きれいさ（R²）の高い順
 
 
 def test_replay_takes_the_regime_of_the_report_day(hist):
@@ -151,7 +152,7 @@ def test_evaluate_matches_record_rules():
         entry = float(np.floor(c[0] * r.uniform(0.95, 1.02))) if kind == "core" else np.nan
         tp = float(np.floor(c[0] * r.uniform(1.0, 1.1)))
         sl = float(np.floor(c[0] * r.uniform(0.9, 0.99))) if kind == "core" else np.nan
-        want = record.evaluate_pick({"list": kind, "entry": entry, "tp": tp, "sl": sl}, bars, 20, 5, 3)
+        want = record.evaluate_pick({"list": kind, "entry": entry, "tp": tp, "sl": sl}, bars, 3 if kind == "short" else 20, 5)
         st, fi, fill, ei, ex = backtest.evaluate(o, hi, lo, c, 0, entry, tp, sl, kind == "short", 3 if kind == "short" else 20, 5)
         assert st == want["status"]
         if st in ("目標到達", "損切り", "期限"):

@@ -126,6 +126,22 @@ def test_stage_top_after_big_runup_with_wild_swings():
     assert sh.analyze_weekly(w)["stage"] == "天井圏"
 
 
+def test_top_stage_comes_before_a_fresh_breakout(monkeypatch):
+    """大きく上げた後で値動きが荒い銘柄は、高値を抜けていても「上昇初期」にしない（2026-12-23 に順番を変えた）。"""
+    flat = 1000 + wiggle(200, 10, seed=4)
+    close = np.r_[flat, np.linspace(1000, 2300, 90), 2200 + 180 * np.array([1, -1] * 5)]
+    w = weekly(close, spread=0.02)
+    w.loc[w.index[-10:], "High"] = w["Close"].iloc[-10:] * 1.09
+    w.loc[w.index[-10:], "Low"] = w["Close"].iloc[-10:] * 0.91
+    lh = {"level": 2000.0, "years": 2.0, "level_months": 12.0, "beyond_history": True, "base_low": 1500.0,
+          "vol_ratio": 1.0, "vol_ok": False}
+    monkeypatch.setattr(sh.weekly, "long_high_breakout", lambda w: lh)
+    got = sh.analyze_weekly(w)
+    assert got["stage"] == "天井圏" and got["long_high"] == lh           # 抜けたこと自体は残す
+    calm = weekly(np.r_[flat, np.linspace(1000, 1300, 100)], spread=0.02)
+    assert sh.analyze_weekly(calm)["stage"] == "上昇初期"
+
+
 def test_stage_bottoming():
     decline = np.linspace(3000, 1000, 150)
     base = 1000 + wiggle(150, 25, seed=5)
@@ -304,6 +320,31 @@ def test_fresh_break_is_not_dropped_for_wide_swings(monkeypatch):
     assert rec["dangers"] == ["高値圏で値動きが荒い"]   # 警告としては残す
     monkeypatch.setattr(sh.daily, "danger_signals", lambda d, f=None, tl=None: ["戻りが高値を抜けない"])
     assert sh.evaluate("1111.T", "A", "機械", d, w)["candidate"] is None
+
+
+def test_stocks_that_already_ran_up_are_not_candidates():
+    w = range_then_breakout()
+    calm = frame(uptrend_daily(seed=12, rate=0.001))
+    rec = sh.evaluate("1111.T", "A", "機械", calm, w)
+    assert rec["candidate"] is not None and rec["too_high"] is False
+    # 約半年（150営業日）の安値から 50% を超えて上げた
+    c = np.r_[np.full(110, 1000.0) + wiggle(110, 4, seed=3), np.linspace(1000, 1560, 140)]
+    rec = sh.evaluate("1111.T", "A", "機械", frame(c), w)
+    assert rec["candidate"] is None and rec["too_high"] is True
+    c = np.r_[np.full(110, 1000.0) + wiggle(110, 4, seed=3), np.linspace(1000, 1440, 140)]
+    assert sh.evaluate("1111.T", "A", "機械", frame(c), w)["candidate"] is not None
+
+
+def test_right_side_list_takes_only_the_right_side(monkeypatch):
+    monkeypatch.setattr(sh.daily, "bottom_signals", lambda d: {"morning_star": {"low": 900.0}})
+    monkeypatch.setattr(sh.daily, "danger_signals", lambda d, f=None, tl=None: [])
+    d = frame(uptrend_daily(seed=12, rate=0.001))
+    for stage, ok in (("下降", True), ("天井圏", True), ("上昇中", False), ("上昇初期", False), ("もみ合い", False), ("不明", False)):
+        monkeypatch.setattr(sh.weekly, "analyze_weekly", lambda w, s=stage: {"ok": True, "stage": s, "tops": [], "bottoms": []})
+        rec = sh.evaluate("1111.T", "A", "機械", d, None)
+        assert (rec["bottom"] is not None) == ok and rec["not_right"] == (not ok), stage
+    res = sh.screen({"1111.T": ("A", "機械", d)}, {}, log=lambda m: None)
+    assert res["bottoms"] == [] and res["n_not_right"] == 1 and res["n_too_high"] == 0
 
 
 def test_build_message_on_error():

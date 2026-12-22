@@ -95,7 +95,8 @@ def run_shintenchi(extras: dict, cutoff=None, daily_1y: dict | None = None) -> t
         result = shintenchi.screen(daily, weekly, breadth)
         print(
             f"shintenchi: 判定 {len(result['info'])} 銘柄 / 買い候補 {result['n_candidates']} / "
-            f"底打ち {len(result['bottoms'])} / 局面 {result['stages']} / エラー {result['errors']}"
+            f"底打ち {len(result['bottoms'])} / 上げすぎで外した {result.get('n_too_high', 0)} / "
+            f"右側でないので外した {result.get('n_not_right', 0)} / 局面 {result['stages']} / エラー {result['errors']}"
         )
         # しきい値の見直し用: 各サイン・警告が何銘柄に出たか（候補に残ったかどうかは問わない）
         print(f"shintenchi: サインの数 {result.get('signal_counts', {})}")
@@ -128,8 +129,8 @@ def run_fib(extras: dict, daily_1y: dict | None, fetch_error: str = "") -> tuple
         daily = {t: (liquid[t][0], liquid[t][1], daily_1y[t])
                  for t in extras.get("hard_ok", []) if t in liquid and t in daily_1y}
         res = fib.screen(daily, s)
-        print(f"fib: 判定 {res['n_checked']} 銘柄 / 来た {res['n_kita']} / 来そう {res['n_kisou']} / "
-              f"出す {len(res['candidates'])}（{s['mode']}）")
+        print(f"fib: 判定 {res['n_checked']} 銘柄 / 止まった {res['n_tomatta']} / 見張り 来た {res['n_kita']}・"
+              f"来そう {res['n_kisou']}（{s['mode']}）")
         return res, ""
     except Exception as e:
         traceback.print_exc()
@@ -154,6 +155,7 @@ def build_report(refs: Refs | None = None, today: str | None = None, header_note
 
     # 日足1年分は1回だけ取り、新天地流とフィボナッチの枠の両方に使う
     daily_1y, fetch_error = fetch_daily_1y(extras, cutoff)
+    extras["frames_1y"] = daily_1y or {}        # 新天地流の買い候補の答え合わせ（最長120営業日）にも使う
     if daily_1y is None:
         sh_result, sh_error = None, fetch_error
     else:

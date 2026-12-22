@@ -1,8 +1,9 @@
 name: stockbot-backtest-shintenchi
 
-# 過去の答え合わせ（6通目・新天地流）: shintenchi.screen を過去の日に当てはめる（LINE には送らない）。
-# 日足（約10年）と週足（約20年）はキャッシュに置く。日を8組に分けて同時に動かし、最後にまとめて
-# ブランチ backtest-results に sh_picks.csv.gz・sh_pool.csv.gz を置く。
+# 過去の答え合わせ（3通目・新天地流。2026-12-23 に組み直した枠）: shintenchi.screen を過去の日に当てはめる
+# （LINE には送らない）。日足（約10年）と週足（約20年）はキャッシュに置く。日を8組に分けて同時に動かし、最後にまとめて
+# ブランチ backtest-results に rebuild_sh_* を置き、前の版（sh_picks.csv.gz）と TOPIX に比べる。
+# 数え方と合格の目安は docs/rebuild_plan_2026-12-23.md（結果を見る前に決めたもの）。
 on:
   workflow_dispatch:
     inputs:
@@ -112,17 +113,32 @@ jobs:
           pattern: part-*
           path: parts
           merge-multiple: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: bt/history.npz
+          key: ${{ env.DAILY_KEY }}
+          fail-on-cache-miss: true
       - name: Combine
         run: python -m stockbot.backtest_sh combine out parts/*.csv.gz
+      - name: Compare with the previous version and TOPIX
+        run: |
+          mkdir -p old
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          git show origin/backtest-results:sh_picks.csv.gz > old/sh_picks.csv.gz
+          python -m stockbot.backtest_sh rescore bt/history.npz old/sh_picks.csv.gz old/sh_picks_long.csv.gz
+          python -m stockbot.backtest_summary sh old/sh_picks_long.csv.gz out/sh_picks.csv.gz out/sh_pool.csv.gz summary
       - name: Save to the backtest-results branch
         run: |
           git config user.name "stockbot"
           git config user.email "stockbot@users.noreply.github.com"
-          cp out/* /tmp/
-          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
           git checkout -q -B backtest-results origin/backtest-results
-          cp /tmp/sh_picks.csv.gz /tmp/sh_pool.csv.gz .
-          printf "6通目（新天地流）: %s〜%s、%s営業日おき（%s）\n" "${{ inputs.first_day }}" "${{ inputs.last_day }}" "${{ inputs.step }}" "${{ github.sha }}" >> README.md
-          git add sh_picks.csv.gz sh_pool.csv.gz README.md
-          git commit -q -m "backtest (6通目): ${{ inputs.first_day }}..${{ inputs.last_day }} step ${{ inputs.step }}"
+          cp out/sh_picks.csv.gz rebuild_sh_picks.csv.gz
+          cp out/sh_pool.csv.gz rebuild_sh_pool.csv.gz
+          cp old/sh_picks_long.csv.gz sh_picks_long.csv.gz
+          cp summary/* .
+          printf "組み直した新天地流（docs/rebuild_plan_2026-12-23.md）: rebuild_sh_*・sh_picks_long（%s〜%s、%s営業日おき、%s）\n" "${{ inputs.first_day }}" "${{ inputs.last_day }}" "${{ inputs.step }}" "${{ github.sha }}" >> README.md
+          git add rebuild_sh_picks.csv.gz rebuild_sh_pool.csv.gz sh_picks_long.csv.gz rebuild_sh_summary.csv rebuild_sh_extra.json README.md
+          git commit -q -m "backtest: rebuilt 新天地流 ${{ inputs.first_day }}..${{ inputs.last_day }} step ${{ inputs.step }}"
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          git rebase -q origin/backtest-results
           git push -q origin HEAD:backtest-results

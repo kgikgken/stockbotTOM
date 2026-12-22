@@ -1,9 +1,11 @@
-"""過去の答え合わせ（新天地流。いまの3通目、2026-12-22 までは6通目）: shintenchi.screen を過去の日に当てはめて、買い候補・底打ち候補の成績を出す。
+"""過去の答え合わせ（新天地流。3通目）: shintenchi.screen を過去の日に当てはめて、買い候補・底打ち候補の成績を出す。
 
 GitHub Actions の中で動かす（.github/workflows/backtest_sh.yml）:
     python -m stockbot.backtest_sh weekly WEEKLY.npz                  … 約20年分の週足（今の銘柄リスト）
     python -m stockbot.backtest_sh run HIST.npz WEEKLY.npz OUT.csv.gz FIRST LAST STEP SHARD NSHARDS
     python -m stockbot.backtest_sh combine OUTDIR PART1 PART2 ...
+    python -m stockbot.backtest_sh rescore HIST.npz PICKS.csv.gz OUT.csv.gz
+                                                 … 前に作った候補（判定が前の版のもの）を、長く持つ採点でも数え直す
 
 本番と同じ入力を作って shintenchi.screen をそのまま呼ぶ（判定のコードは本番と同じもの）:
 - 日報の日 D の判定は、D の前の営業日 t までの足で行う。
@@ -12,8 +14,9 @@ GitHub Actions の中で動かす（.github/workflows/backtest_sh.yml）:
 - 週足は D の10年前から（本番の period=10y）。済んだ週は Yahoo の週足、D の週の途中の分は日足から作る
   （本番が朝 8:27 に取る週足の最後の足と同じ中身）。
 - 候補は本番と同じく、点数の高い順に5つ（買い候補）と、損益比の高い順に3つ（底打ち候補）。
-答え合わせは stockbot/record.py と同じルール（買い候補は買い目安の中ほどに指値、底打ち候補は寄りで買う。
-目標・損切り・20営業日）。日を STEP 営業日おきにとる（候補は何日も続けて出るので、毎日でなくても成績は変わらない）。
+答え合わせは stockbot/record.py と同じルール（買い候補は買い目安の中ほどに指値、底打ち候補は寄りで買う。目標・損切り）。
+買い候補は20営業日（ret・topix など）と、長く持つ採点の120営業日（ret_long・topix_long など）の両方で数える。
+日を STEP 営業日おきにとる（候補は何日も続けて出るので、毎日でなくても成績は変わらない）。
 """
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ from .screen import MIN_AVG_TURNOVER
 
 R = CFG["run"]
 DONE = (ST_TP, ST_SL, ST_TIME)
+HOLD, HOLD_LONG, FILL_DAYS = R["hold_days"], R["hold_days_sh_buy"], R["fill_days"]
 
 
 # ==========================================
@@ -136,6 +140,45 @@ def liquid_on(s: Series, t: np.datetime64, D: np.datetime64, turn20: np.ndarray)
 
 
 # ==========================================
+# 答え合わせ
+# ==========================================
+
+def outcome(s: Series, topix: Series | None, D, market_entry: bool, entry: float, tp: float, sl: float,
+            hold: int) -> dict:
+    """1つの候補の結果と、買った日の寄り → 売った日の引けの TOPIX。"""
+    k = int(np.searchsorted(s.dates, np.datetime64(D, "D"), side="left"))
+    st, fi, fill, ei, ex = evaluate(s.o, s.h, s.l, s.c, k, np.nan if market_entry else entry, round(tp, 2), round(sl, 2),
+                                    market_entry, hold, FILL_DAYS)
+    done = st in DONE
+    tpx = np.nan
+    if done and topix is not None:
+        a = int(np.searchsorted(topix.dates, s.dates[fi]))
+        b = int(np.searchsorted(topix.dates, s.dates[ei]))
+        if a < len(topix.dates) and b < len(topix.dates):
+            tpx = (topix.c[b] / topix.o[a] - 1) * 100
+    return {"status": st, "fill_date": str(s.dates[fi]) if fi >= 0 else "", "exit_date": str(s.dates[ei]) if done else "",
+            "ret": (ex / fill - 1) * 100 if done else np.nan, "days": (ei - fi + 1) if done else np.nan, "topix": tpx}
+
+
+def long_outcome(s: Series, topix: Series | None, D, kind: str, entry: float, tp: float, sl: float) -> dict:
+    """長く持つ採点（買い候補だけ）。列の名前に _long を付ける。"""
+    if kind != "sh_buy":
+        return {}
+    res = outcome(s, topix, D, False, entry, tp, sl, HOLD_LONG)
+    return {f"{k}_long": v for k, v in res.items()}
+
+
+def rescore(h: dict, picks: pd.DataFrame) -> pd.DataFrame:
+    """前に作った候補の表に、長く持つ採点の列を付ける。"""
+    col = {t: j for j, t in enumerate(h["tickers"])}
+    topix = _series(h, col[TOPIX_ETF], h["dates"])
+    series = {t: _series(h, col[t], h["dates"]) for t in picks["ticker"].unique() if t in col}
+    rows = [long_outcome(series[r["ticker"]], topix, r["date"], r["list"], r["entry"], r["tp"], r["sl"])
+            if series.get(r["ticker"]) is not None else {} for r in picks.to_dict("records")]
+    return pd.concat([picks, pd.DataFrame(rows, index=picks.index)], axis=1)
+
+
+# ==========================================
 # 過去の日に当てはめる
 # ==========================================
 
@@ -157,7 +200,7 @@ def replay(h: dict, wk: dict, universe: pd.DataFrame, days: list, log=print) -> 
             wseries[t] = _series(wk, wcol[t], wk["dates"])
     names = dict(zip(uni["ticker"], zip(uni["name"], uni["sector"])))
     topix = _series(h, col[TOPIX_ETF], dates) if TOPIX_ETF in col else None
-    hold, fill_days = R["hold_days"], R["fill_days"]
+    hold = HOLD
 
     def simple(s: Series, D) -> tuple[float, float]:
         k = int(np.searchsorted(s.dates, D, side="left"))
@@ -191,36 +234,22 @@ def replay(h: dict, wk: dict, universe: pd.DataFrame, days: list, log=print) -> 
             if w is not None:
                 weekly[tk] = w
         res = shintenchi.screen(daily, weekly, {}, log=lambda m: None)
-        regime_note = {"n_liquid": len(daily), "n_candidates": res["n_candidates"]}
+        regime_note = {"n_liquid": len(daily), "n_candidates": res["n_candidates"], "n_too_high": res["n_too_high"],
+                       "n_not_right": res["n_not_right"]}
         for kind, rows in (("sh_buy", res["candidates"]), ("sh_bottom", res["bottoms"])):
             for rank, r in enumerate(rows, 1):
                 s = series[r["ticker"]]
-                k = int(np.searchsorted(s.dates, D, side="left"))
-                if kind == "sh_buy":
-                    entry = round((r["buy_low"] + r["buy_high"]) / 2.0, 2)
-                    st, fi, fill, ei, ex = evaluate(s.o, s.h, s.l, s.c, k, entry, round(r["tp"], 2), round(r["sl"], 2),
-                                                    False, hold, fill_days)
-                else:
-                    entry = np.nan
-                    st, fi, fill, ei, ex = evaluate(s.o, s.h, s.l, s.c, k, np.nan, round(r["tp"], 2), round(r["sl"], 2),
-                                                    True, hold, fill_days)
-                ret = (ex / fill - 1) * 100 if st in DONE else np.nan
-                tpx = np.nan
-                if st in DONE and topix is not None:
-                    a = int(np.searchsorted(topix.dates, s.dates[fi]))
-                    b = int(np.searchsorted(topix.dates, s.dates[ei]))
-                    if a < len(topix.dates) and b < len(topix.dates):
-                        tpx = (topix.c[b] / topix.o[a] - 1) * 100
+                entry = round((r["buy_low"] + r["buy_high"]) / 2.0, 2) if kind == "sh_buy" else np.nan
+                res20 = outcome(s, topix, D, kind != "sh_buy", entry, r["tp"], r["sl"], hold)
                 sim, tpx_sim = simple(s, D)
                 picks.append({
                     "data_date": str(t), "date": str(D), "list": kind, "rank": rank, "ticker": r["ticker"],
                     "name": r["name"], "sector": r["sector"], "stage": r["stage"], "price": r["price"],
                     "score": r.get("score", np.nan), "rr": r["rr"],
                     "labels": " / ".join(r.get("labels", [])) if kind == "sh_buy" else r.get("kind", ""),
-                    "entry": entry, "tp": r["tp"], "sl": r["sl"], "status": st,
-                    "fill_date": str(s.dates[fi]) if fi >= 0 else "", "exit_date": str(s.dates[ei]) if st in DONE else "",
-                    "ret": ret, "days": (ei - fi + 1) if st in DONE else np.nan, "topix": tpx,
+                    "entry": entry, "tp": r["tp"], "sl": r["sl"], **res20,
                     "simple": sim, "topix_simple": tpx_sim, **regime_note,
+                    **long_outcome(s, topix, D, kind, entry, r["tp"], r["sl"]),
                 })
         sims = [simple(series[tk], D) for tk in daily]
         vals = np.array([x[0] for x in sims], dtype=float)
@@ -229,7 +258,8 @@ def replay(h: dict, wk: dict, universe: pd.DataFrame, days: list, log=print) -> 
                      "pool_simple": np.nanmean(vals) if np.isfinite(vals).any() else np.nan,
                      "pool_win": np.nanmean(vals > 0) * 100 if np.isfinite(vals).any() else np.nan,
                      "topix_simple": np.nanmean(tpx) if np.isfinite(tpx).any() else np.nan,
-                     "n_candidates": res["n_candidates"], **{f"stage_{k}": v for k, v in res["stages"].items()}})
+                     "n_candidates": res["n_candidates"], "n_too_high": res["n_too_high"],
+                     "n_not_right": res["n_not_right"], **{f"stage_{k}": v for k, v in res["stages"].items()}})
         if n % 10 == 0:
             log(f"backtest_sh: {n + 1}/{len(days)} 日（{t}、流動性 {len(daily)} 銘柄、{time.time() - t0:.0f}秒）")
     return pd.DataFrame(picks), pd.DataFrame(pool)
@@ -257,6 +287,11 @@ def main(argv: list[str]) -> int:
         picks.to_csv(out, index=False)
         pool.to_csv(out.replace("picks", "pool"), index=False)
         print(f"backtest_sh: 候補 {len(picks)} 件 → {out}")
+        return 0
+    if argv[0] == "rescore":
+        out = rescore(load(argv[1]), pd.read_csv(argv[2]))
+        out.to_csv(argv[3], index=False)
+        print(f"backtest_sh: 数え直し {len(out)} 件 → {argv[3]}")
         return 0
     if argv[0] == "combine":
         outdir = Path(argv[1])

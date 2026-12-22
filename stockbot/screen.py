@@ -1,7 +1,14 @@
-"""スクリーニング: 足切り → 押し目の判定とスコア（Core/Watch） → 右肩上がりの足切り（Core/Watch）。
+"""スクリーニング: 足切り → 浅い押し目の判定（Core/Watch） → 右肩上がりの足切り（Core/Watch）。
 
-押し目の判定の中身は 2025-11-26 版の main.py のまま（数字は config.toml に出した）。
-2026-12-22: 右肩上がりの足切り（stockbot/trend_quality.py）を足し、ShortTerm（短期パターン）をやめた。
+Core・Watch の考え方は1つ: **1年きれいに上がってきた強い株が、25日線まで浅く休んだ所を買う**。
+- 上昇トレンド（10日線 ≥ 25日線 ≥ 75日線、25日線が上向き）の中で、25日線から ±1% まで休み、RSI（Wilder 式）が 40 以上
+  （40 を割ったら強さが切れたとみる。低いほど良い、とは数えない）
+- 前の日より高い陽線が出た（下げ止まった）ものが Core で、買う目安を出す。まだのものが Watch（見張り）
+- 目標は直近20日の高値、損切りは直近の安値の下。目標までの幅が損切りまでの1.5倍に届かないものは出さない
+- 大商いの急落の直後は外す
+- 並べ方は、上がり方のきれいさ（右肩上がりの足切りで測る R²）の高い順
+足切り（売買代金・値動き・決算・信用）は 2025-11-26 版のまま。2026-12-23 に、点数（Edge）で選ぶ形からこの形に組み直した
+（決めごとは docs/rebuild_plan_2026-12-23.md）。
 """
 from __future__ import annotations
 
@@ -15,8 +22,7 @@ import shintenchi
 from . import trend_quality as tq
 from .config import CFG
 from .data import HISTORY_BATCH, fetch_histories, fetch_history, trim_to
-from .indicators import safe_float
-from .market import calc_final_rank, calc_market_fit, calc_theme_score
+from .indicators import after_plunge, column, safe_float
 
 TOPIX_ETF = "1306.T"
 
@@ -28,16 +34,11 @@ EARNINGS_WINDOW_DAYS = F["earnings_window_days"]
 
 P = CFG["pullback"]
 RSI_MIN = P["rsi_min"]
-RSI_MAX = P["rsi_max"]
 MA_TOL_BASE = P["ma_tol_base"]
 HIGH_BETA_A = set(P["high_beta_a"])
 HIGH_BETA_B = set(P["high_beta_b"])
 
-V = CFG["volume"]
-VOLUME_SOLDOUT_RATIO = V["soldout_ratio"]
-VOLUME_SPIKE_STRONG = V["spike_strong"]
-VOLUME_SPIKE_WEAK = V["spike_weak"]
-
+LV = CFG["levels"]
 L = CFG["lists"]
 
 
@@ -159,39 +160,7 @@ def passes_credit_risk(ticker: str, df: pd.DataFrame, credit: pd.DataFrame) -> b
 
 
 # ==========================================
-# 出来高サイクル & スパイク
-# ==========================================
-
-def analyze_volume_state(df: pd.DataFrame) -> dict:
-    vol = df["Volume"].astype(float)
-    if len(vol) < 30:
-        return {"ok": False, "soldout": False, "weak_spike": False, "strong_spike": False}
-
-    v30 = safe_float(vol.tail(30).mean())
-    v20 = safe_float(vol.tail(20).mean())
-    v10 = safe_float(vol.tail(10).mean())
-    v5 = safe_float(vol.tail(5).mean())
-    last2 = safe_float(vol.tail(2).mean())
-    last = safe_float(vol.iloc[-1])
-
-    soldout = np.isfinite(v30) and last < v30 * VOLUME_SOLDOUT_RATIO
-    weak_spike = np.isfinite(v30) and v5 > v30 * VOLUME_SPIKE_WEAK
-    strong_spike = np.isfinite(v30) and last > v30 * VOLUME_SPIKE_STRONG
-
-    cond_cycle = v20 > v10 > v5 and last2 > v5
-
-    ok = bool(cond_cycle and not strong_spike)
-
-    return {
-        "ok": ok,
-        "soldout": bool(soldout),
-        "weak_spike": bool(weak_spike),
-        "strong_spike": bool(strong_spike),
-    }
-
-
-# ==========================================
-# 押し目判定 & ローソク足
+# 浅い押し目・下げ止まり・売買の目安
 # ==========================================
 
 def get_ma_tolerance_for_ticker(ticker: str) -> float:
@@ -202,206 +171,45 @@ def get_ma_tolerance_for_ticker(ticker: str) -> float:
     return MA_TOL_BASE
 
 
-def is_deep_pullback(df: pd.DataFrame, ticker: str) -> bool:
+def is_shallow_pullback(df: pd.DataFrame, ticker: str) -> bool:
+    """25日線のすぐ近く（±1%）まで休み、強さが切れていない（RSI が下限以上）。"""
     last = df.iloc[-1]
     close = safe_float(last["close"])
     ma25 = safe_float(last["ma25"])
     rsi = safe_float(last["rsi"])
-
-    if not all(np.isfinite(v) for v in [close, ma25, rsi]):
+    if not all(np.isfinite(v) for v in [close, ma25, rsi]) or ma25 <= 0:
         return False
-
-    tol = get_ma_tolerance_for_ticker(ticker)
-    dist = abs(close - ma25) / ma25 if ma25 != 0 else np.inf
-    if dist > tol:
+    if abs(close - ma25) / ma25 > get_ma_tolerance_for_ticker(ticker):
         return False
-
-    if not (RSI_MIN <= rsi <= RSI_MAX):
-        return False
-
-    return True
+    return rsi >= RSI_MIN
 
 
-def analyze_candle(df: pd.DataFrame) -> dict:
-    last = df.iloc[-1]
-    o = safe_float(last["Open"])
-    h = safe_float(last["High"])
-    l = safe_float(last["Low"])
-    c = safe_float(last["Close"])
-
-    body = abs(c - o)
-    range_ = h - l
-    lower_shadow = c - l if c > o else o - l
-
-    long_lower = False
-    if np.isfinite(range_) and range_ > 0 and np.isfinite(lower_shadow) and np.isfinite(body):
-        if (lower_shadow / range_ > 0.35) and (lower_shadow > body):
-            long_lower = True
-
-    return {"long_lower": long_lower}
+def turned_up(df: pd.DataFrame) -> bool:
+    """下げ止まり: 前の日より高い陽線（終値 > 前の日の終値、終値 ≥ 始値）。"""
+    c, o = column(df, "Close"), column(df, "Open")
+    return bool(len(c) >= 2 and c.iloc[-1] > c.iloc[-2] and c.iloc[-1] >= o.iloc[-1])
 
 
-# ==========================================
-# エントリースコア（中期用）
-# ==========================================
-
-def calc_trend_strength(df: pd.DataFrame) -> int:
-    if len(df) < 2:
-        return 0
-
-    last = df.iloc[-1]
-    prev = df.iloc[-2]
-
-    ma25 = safe_float(last["ma25"])
-    ma25_prev = safe_float(prev["ma25"])
-    ma75 = safe_float(last["ma75"])
-
-    if not all(np.isfinite(v) for v in [ma25, ma25_prev, ma75]):
-        return 0
-
-    slope = (ma25 - ma25_prev) / ma25_prev
-    spread = (ma25 - ma75) / ma75
-
-    score = 0
-    if slope > 0:
-        score += min(10, slope * 2000)
-    if spread > 0:
-        score += min(10, spread * 50)
-
-    score = int(max(0, min(20, score)))
-    return score
-
-
-def calc_entry_edge(df: pd.DataFrame, volume_state: dict, candle: dict, ticker: str) -> tuple[int, list[str]]:
-    last = df.iloc[-1]
-    close = safe_float(last["close"])
-    ma25 = safe_float(last["ma25"])
-    rsi = safe_float(last["rsi"])
-
-    score = 0
-    reasons: list[str] = []
-
-    if passes_trend(df):
-        score += 20
-        reasons.append("上昇トレンド継続")
-
-    trend_strength = calc_trend_strength(df)
-    if trend_strength > 0:
-        score += trend_strength
-        reasons.append(f"トレンド強度+{trend_strength}")
-
-    tol = get_ma_tolerance_for_ticker(ticker)
-    dist = np.inf
-    if np.isfinite(close) and np.isfinite(ma25) and ma25 > 0:
-        dist = abs(close - ma25) / ma25
-        if dist <= tol * 0.5:
-            score += 20
-            reasons.append("25MAど真ん中")
-        elif dist <= tol:
-            score += 15
-            reasons.append("25MA近辺")
-        elif dist <= tol * 2:
-            score += 5
-            reasons.append("25MA圏内")
-
-    if np.isfinite(rsi):
-        if RSI_MIN <= rsi <= 32:
-            score += 15
-            reasons.append("RSI深め")
-        elif 32 < rsi <= RSI_MAX:
-            score += 5
-            reasons.append("RSI軽めの押し目")
-
-    if volume_state["ok"]:
-        score += 20
-        reasons.append("出来高 減→増の反転")
-    if volume_state["soldout"]:
-        score += 5
-        reasons.append("売り枯れ気味")
-    if volume_state["weak_spike"]:
-        score -= 15
-        reasons.append("出来高ややスパイク")
-    if volume_state["strong_spike"]:
-        score -= 20
-        reasons.append("出来高強スパイク")
-
-    if candle["long_lower"]:
-        score += 10
-        reasons.append("下ヒゲ反転気味")
-
-    score = int(max(0, min(100, score)))
-    return score, sorted(set(reasons))
-
-
-# ==========================================
-# 売買レベル（中期＋短期）
-# ==========================================
-
-def calc_take_profit(df: pd.DataFrame) -> int:
-    """
-    中期スイング用TP
-    直近10日高値と10MAをブレンドしたシンプルかつ実戦的な目安。
-    """
-    last = safe_float(df["close"].iloc[-1])
-    recent_high = safe_float(df["close"].tail(10).max())
-    ma10 = safe_float(df["ma10"].iloc[-1])
-
-    if not np.isfinite(recent_high) or not np.isfinite(ma10):
-        return int(last) if np.isfinite(last) else 0
-
-    tp = recent_high * 0.6 + ma10 * 0.4
-    return int(tp)
-
-
-def calc_stop_loss(df: pd.DataFrame) -> int:
-    last = safe_float(df["close"].iloc[-1])
-    ma25 = safe_float(df["ma25"].iloc[-1])
-    recent_low = safe_float(df["close"].tail(5).min())
-
-    candidates: list[float] = []
-    if np.isfinite(recent_low):
-        candidates.append(recent_low)
-    if np.isfinite(ma25):
-        candidates.append(ma25 * 0.985)
-    if np.isfinite(last):
-        candidates.append(last * 0.97)
-
-    if not candidates:
-        return int(last) if np.isfinite(last) else 0
-
-    return int(min(candidates))
-
-
-def calc_entry_price(df: pd.DataFrame) -> int:
-    last = df.iloc[-1]
-    ma5 = safe_float(last["ma5"])
-    ma10 = safe_float(last["ma10"])
-    ma25 = safe_float(last["ma25"])
-
-    vals = [v for v in [ma5, ma10, ma25] if np.isfinite(v)]
-    if not vals:
-        return 0
-
-    entry = ma5 * 0.2 + ma10 * 0.2 + ma25 * 0.6
-    return int(entry)
-
-
-def calc_risk_reward(entry: int, tp: int, sl: int) -> float:
-    """
-    単純なRR比（利幅 / 損幅）。0以下の場合は0扱い。
-    """
-    try:
-        entry_f = float(entry)
-        tp_f = float(tp)
-        sl_f = float(sl)
-    except Exception:
-        return 0.0
-
-    risk = max(0.0, entry_f - sl_f)
-    reward = max(0.0, tp_f - entry_f)
-    if risk <= 0 or reward <= 0:
+def calc_risk_reward(entry: float, tp: float, sl: float) -> float:
+    """損益比（目標までの幅 ÷ 損切りまでの幅）。成り立たないときは 0。"""
+    risk, reward = float(entry) - float(sl), float(tp) - float(entry)
+    if not (risk > 0 and reward > 0):
         return 0.0
     return float(reward / risk)
+
+
+def trade_levels(df: pd.DataFrame) -> dict:
+    """売買の目安（円）。IN = 今の株価（終値）、目標 = 直近 tp_days 日の高値、
+    損切り = 直近 sl_days 日の安値の少し下と、25日線の少し下の、低いほう。"""
+    close = safe_float(df["close"].iloc[-1])
+    ma25 = safe_float(df["ma25"].iloc[-1])
+    high = safe_float(column(df, "High").tail(int(LV["tp_days"])).max())
+    low = safe_float(column(df, "Low").tail(int(LV["sl_days"])).min())
+    if not all(np.isfinite(v) for v in [close, ma25, high, low]):
+        return {"entry": 0, "tp": 0, "sl": 0, "rr": 0.0}
+    entry, tp = int(close), int(high)
+    sl = int(min(low * (1 - LV["sl_low_margin"]), ma25 * (1 - LV["sl_ma_margin"])))
+    return {"entry": entry, "tp": tp, "sl": sl, "rr": calc_risk_reward(entry, tp, sl)}
 
 
 # ==========================================
@@ -471,12 +279,22 @@ def apply_trend_quality(core_rows: list[dict], watch_rows: list[dict], cutoff=No
 # スクリーニング
 # ==========================================
 
-def classify_core_watch(entry_edge: int) -> str | None:
-    if entry_edge >= L["core_min_edge"]:
-        return "core"
-    if entry_edge >= L["watch_min_edge"]:
-        return "watch"
-    return None
+def smoothness(row: dict) -> float:
+    """並べ方に使う「上がり方のきれいさ」（R²）。測れなかったものは一番後ろ。"""
+    r2 = (row.get("tq") or {}).get("r2")
+    return float(r2) if r2 is not None and np.isfinite(r2) else -1.0
+
+
+def judge_pullback(ticker: str, df: pd.DataFrame) -> dict | None:
+    """足切りを通った銘柄が Core/Watch の候補か（右肩上がりの足切りの前）。候補なら区分と売買の目安。"""
+    if not passes_trend(df) or not is_shallow_pullback(df, ticker):
+        return None
+    if after_plunge(column(df, "Close"), column(df, "Volume"))[-1]:
+        return None
+    lv = trade_levels(df)
+    if lv["rr"] < LV["min_rr"]:
+        return None
+    return {"class": "core" if turned_up(df) else "watch", **lv}
 
 
 def screen_all(market: dict, refs: Refs, cutoff=None) -> tuple[list[dict], list[dict], dict]:
@@ -512,7 +330,7 @@ def screen_all(market: dict, refs: Refs, cutoff=None) -> tuple[list[dict], list[
         frames[ticker] = df
         breadth.add(ticker, df)
 
-        # 共通のハードフィルタ（短期も中期も最低限は通す）
+        # 共通のハードフィルタ
         if not passes_liquidity(df):
             continue
         liquid[ticker] = (name, sector, df)
@@ -524,74 +342,31 @@ def screen_all(market: dict, refs: Refs, cutoff=None) -> tuple[list[dict], list[
             continue
         hard_ok.append(ticker)
 
-        volume_state = analyze_volume_state(df)
-        candle = analyze_candle(df)
-
-        # ---------- 中期（Core / Watch） ----------
-        if passes_trend(df) and is_deep_pullback(df, ticker):
-            entry_edge, reasons_edge = calc_entry_edge(df, volume_state, candle, ticker)
-
-            class_type = classify_core_watch(entry_edge)
-            if class_type is not None:
-                theme_score = calc_theme_score(sector, market)
-                market_fit = calc_market_fit(sector, market)
-
-                last = df.iloc[-1]
-                price = safe_float(last["close"])
-                ma5 = safe_float(last["ma5"])
-                ma10 = safe_float(last["ma10"])
-                ma25 = safe_float(last["ma25"])
-
-                lower_candidates = [v for v in [ma5, ma10, ma25] if np.isfinite(v)]
-                if lower_candidates:
-                    buy_low = int(min(lower_candidates))
-                    buy_high = int(max(lower_candidates))
-                else:
-                    buy_low = buy_high = int(price)
-
-                tp = calc_take_profit(df)
-                sl = calc_stop_loss(df)
-                entry_price = calc_entry_price(df)
-                rr = calc_risk_reward(entry_price, tp, sl)
-
-                # RRが悪すぎるものは軽く減点
-                rr_adj_edge = entry_edge
-                if rr < 0.8:
-                    rr_adj_edge = max(0, entry_edge - 10)
-                elif rr >= 1.5:
-                    rr_adj_edge = min(100, entry_edge + 5)
-
-                final_rank = calc_final_rank(rr_adj_edge, theme_score, market_fit, market)
-
-                rec = {
-                    "ticker": ticker,
-                    "name": name,
-                    "sector": sector,
-                    "class": class_type,
-                    "entry_edge": rr_adj_edge,
-                    "theme_score": theme_score,
-                    "market_fit": market_fit,
-                    "final_rank": final_rank,
-                    "price": int(price) if np.isfinite(price) else 0,
-                    "buy_low": buy_low,
-                    "buy_high": buy_high,
-                    "tp": tp,
-                    "sl": sl,
-                    "entry_price": entry_price,
-                    "rr": rr,
-                    "reasons": " / ".join(reasons_edge),
-                }
-
-                if class_type == "core":
-                    core_rows.append(rec)
-                else:
-                    watch_rows.append(rec)
+        # ---------- Core / Watch ----------
+        got = judge_pullback(ticker, df)
+        if got is None:
+            continue
+        last = df.iloc[-1]
+        rec = {
+            "ticker": ticker,
+            "name": name,
+            "sector": sector,
+            "class": got["class"],
+            "price": int(safe_float(last["close"])),
+            "ma25": int(round(safe_float(last["ma25"]))),
+            "rsi": round(safe_float(last["rsi"]), 1),
+            "entry_price": got["entry"],
+            "tp": got["tp"],
+            "sl": got["sl"],
+            "rr": got["rr"],
+        }
+        (core_rows if got["class"] == "core" else watch_rows).append(rec)
 
     # 右肩上がりの足切り（上位に絞る前。外した枠には次の順位が繰り上がる）
     core_rows, watch_rows, tq_info = apply_trend_quality(core_rows, watch_rows, cutoff)
 
-    core_rows = sorted(core_rows, key=lambda x: x["final_rank"], reverse=True)[:L["max_core"]]
-    watch_rows = sorted(watch_rows, key=lambda x: x["final_rank"], reverse=True)[:L["max_watch"]]
+    core_rows = sorted(core_rows, key=smoothness, reverse=True)[:L["max_core"]]
+    watch_rows = sorted(watch_rows, key=smoothness, reverse=True)[:L["max_watch"]]
 
     extras = {
         "liquid": liquid,
