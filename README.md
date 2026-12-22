@@ -6,3 +6,4 @@
 思いつく限りの15個（docs/ideas_plan_2026-12-17.md）: ideas_*.csv（765419e9bfe331c5754cc28054b0fb60f9fc181a）
 確かめの3回目（docs/ideas2_plan_2026-12-17.md）: ideas2_*.csv（751bdd4c26c217a0bfaec09f9d26cef66e2597c5）
 確かめの3回目（docs/ideas2_plan_2026-12-17.md）: ideas2_*.csv（b8bbcea04ae667e7bca9fa6429cabb40b18f2cd0）
+右肩上がりの足切りとフィボナッチ23.6%（docs/trend_fib_plan_2026-12-22.md）: tq_*・fib_*（2018-01-04〜2025-12-25、aa607429aba63eb18e4d9d6514a68cb7b83d5376）
