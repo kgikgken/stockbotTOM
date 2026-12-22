@@ -32,9 +32,8 @@ def env(tmp_path, monkeypatch):
         state["build"] = (today, header_note, cutoff)
         idx = pd.bdate_range(end=str(cutoff), periods=3)
         frame = pd.DataFrame({"Open": 990.0, "High": 1000.0, "Low": 980.0, "Close": 995.0}, index=idx)
-        core = [{"ticker": "1111.T", "name": "A", "sector": "機械", "class": "core", "entry_edge": 80,
-                 "theme_score": 50, "market_fit": 60, "final_rank": 60.0, "price": 995, "entry_price": 990,
-                 "tp": 1100, "sl": 950, "rr": 1.0, "reasons": "", "sh_warn": ""}]
+        core = [{"ticker": "1111.T", "name": "A", "sector": "機械", "class": "core", "price": 995, "ma25": 994,
+                 "rsi": 51.0, "entry_price": 990, "tp": 1100, "sl": 950, "rr": 2.75, "sh_warn": ""}]
         msgs = [f"📅 {today} stockbotTOM 日報" + (f"\n{header_note}" if header_note else "")] + [f"m{i}" for i in range(2, 4)]
         return Report(today=today, market={"score": 50, "label": "中立", "regime": "neutral"}, risk_cfg={},
                       core=core, watch=[], top3_sectors=[], top_sector_name="なし", sh_result=None,

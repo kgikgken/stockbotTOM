@@ -5,12 +5,16 @@
 
 ## これは何か
 
-- 日本株の日報を毎朝 LINE に3通送るボット（ユーザー: kgikgken）。
-  - 1通目: まとめ（地合い・TOPセクター・3行まとめ）＋ Core（本命の押し目。2025-11 版の判定）
-  - 2通目: Watch（注目の押し目。同じ）＋ フィボナッチ23.6%（来た・来そう。`stockbot/fib.py`）
-  - 3通目: 相場の一生チェック（新天地流。`docs/shintenchi.md`）
-- Core/Watch は、上位に絞る前に「右肩上がりの足切り」（`stockbot/trend_quality.py`）で、1年ずっときれいな
-  右肩上がりの銘柄だけにする。新天地流とフィボナッチには入れない。
+- 日本株の日報を毎朝 LINE に3通送るボット（ユーザー: kgikgken）。**1つの枠に考え方は1つ**（2026-12-23 に組み直した）。
+  - 1通目: まとめ（地合い・TOPセクター・3行まとめ）＋ **Core = 1年きれいに上がってきた強い株の浅い休み**（25日線まで休んで
+    下げ止まった。買う目安を出す）
+  - 2通目: **Watch = Core の一歩手前**（まだ下げ止まっていない。見張り）＋ **フィボナッチ23.6% = 大きく上げた株の売られすぎ**
+    （止まった＝買う目安、来た・来そう＝見張り。`stockbot/fib.py`）
+  - 3通目: **新天地流 = 長い底や、長く抜けなかった高値を抜けた直後を、長く持つ**（`docs/shintenchi.md`）
+- 買う目安（IN・TP・SL）を出すのは Core・止まった・新天地流だけで、答え合わせもこの3つだけ。
+- Core/Watch は「右肩上がりの足切り」（`stockbot/trend_quality.py`）で、1年ずっときれいな右肩上がりの銘柄だけにする。
+  新天地流とフィボナッチには入れない（考え方が違うため）。
+- 枠の決めごとと数字は `docs/rebuild_plan_2026-12-23.md` と `config.toml`。**枠の中に、別の考え方の条件や点数を足さない。**
 - 2026-12-12 に、リポジトリを 2025-11-26 版（main.py 1本）へ全部戻した。それより前のチャートパターン版・
   口座シミュレーション・朝の戦略（AI）は外した（履歴とブランチ `archive/before-revert-2026-12-12` に残る）。
 - 2026-12-17 に、Claude が運用を続ける前提で作り替えた（下の「変更の記録」）。
@@ -59,20 +63,20 @@
 | 場所 | 中身 |
 |---|---|
 | `main.py` | 入口だけ（`python main.py`） |
-| `config.toml` | しきい値・右肩上がりの足切り・フィボナッチ・セクターの一覧・高βの一覧・TOPIX-17 ETF・実行の設定 |
+| `config.toml` | しきい値・売買の目安・急落の除外・右肩上がりの足切り・フィボナッチ・高βの一覧・TOPIX-17 ETF・実行の設定 |
 | `stockbot/run.py` | いつ送るか・止めるか・記録 |
 | `stockbot/pipeline.py` | 日報を作る流れ（日足1年分を1回だけ取り、新天地流とフィボナッチに渡す） |
-| `stockbot/screen.py` | 足切り・押し目のスコア・Core/Watch（2025-11 版のまま）と、右肩上がりの足切りの適用 |
+| `stockbot/screen.py` | 足切り（2025-11 版のまま）・浅い押し目と下げ止まりの判定・売買の目安・右肩上がりの足切りの適用 |
 | `stockbot/trend_quality.py` | 右肩上がりの指標と合否（mode: off/log/mark/filter、tier: loose/standard/strict） |
-| `stockbot/fib.py` | フィボナッチ23.6%の枠（ジグザグ15%・来た・来そう。mode: off/log/show） |
+| `stockbot/fib.py` | フィボナッチ23.6%の枠（ジグザグ15%・RSI 30以下・来た・来そう・止まった。mode: off/log/show） |
 | `stockbot/market.py` | 地合いスコア・TOPIX-17 の強いセクター |
 | `stockbot/report.py` | LINE の文面 |
 | `stockbot/notify.py` | 送信（`WORKER_URL` の Worker 経由。無ければ `LINE_TOKEN` で一斉送信） |
 | `stockbot/clock.py` | 日本時間・営業日・どの取引日向けか |
-| `stockbot/data.py`・`indicators.py` | 銘柄リスト・決算日の読み込み、株価の取得、指標 |
+| `stockbot/data.py`・`indicators.py` | 銘柄リスト・決算日の読み込み、株価の取得、指標（RSI は Wilder 式・大商いの急落） |
 | `stockbot/jpx.py`・`references.py` | JPX の上場銘柄一覧・決算発表予定日の取得と更新 |
 | `stockbot/record.py`・`outcomes.py` | 記録・候補の一覧・答え合わせ |
-| `stockbot/backtest.py`・`backtest_fib.py`・`backtest_summary.py` | 過去の答え合わせ: Core/Watch・フィボナッチ・まとめ（`.github/workflows/backtest.yml`） |
+| `stockbot/backtest.py`・`backtest_fib.py`・`backtest_summary.py` | 過去の答え合わせ: Core/Watch・フィボナッチ・前の版との比べ（`.github/workflows/backtest.yml`） |
 | `stockbot/backtest_sh.py` | 新天地流の過去の答え合わせ（`.github/workflows/backtest_sh.yml`） |
 | `shintenchi/` | 新天地流（3通目）。`docs/shintenchi.md` |
 | `data/universe_jpx.csv` | 銘柄リスト（JPX から7日ごとに自動更新） |
@@ -89,7 +93,7 @@
 ## よく使う操作
 
 - お試し実行（送らない）: `gh api -X POST repos/kgikgken/stockbotTOM/actions/workflows/dryrun.yml/dispatches -f ref=main`
-  銘柄を指定すると、右肩上がりの指標とフィボナッチの位置もログに出る（「この銘柄はなぜ出ない？」を調べるとき）:
+  銘柄を指定すると、Core・Watch・フィボナッチの条件のどこで落ちたかもログに出る（「この銘柄はなぜ出ない？」を調べるとき）:
   `-f 'inputs[tickers]=7203.T 9768.T'`（`scripts/check_tickers.py`）
 - 本番のワークフローを送らずに通す（記録のコミットまで確かめる。銘柄リスト・決算日の更新はコミットされる）:
   `... /workflows/main.yml/dispatches -f ref=main -f 'inputs[dry_run]=true'`
@@ -99,14 +103,15 @@
   `gh api repos/kgikgken/stockbotTOM/actions/jobs/<job_id>/logs`（ジョブが終わってから読める）
 - 答え合わせのまとめ: `python -m stockbot.outcomes`
 - 過去の答え合わせ（バックテスト）: `... /workflows/backtest.yml/dispatches -f ref=main`。約10年分の日足を取り（キャッシュ）、
-  今の判定（Core/Watch は足切りなし・緩め・標準・厳しめの4通り、フィボナッチの枠）を過去の毎日に当てはめ、結果を
-  ブランチ `backtest-results` に置く（`git show origin/backtest-results:tq_picks.csv.gz`。`tq_*`・`fib_*`）。数え方と合格の
-  目安は `docs/trend_fib_plan_2026-12-22.md`。`picks.csv.gz` は足切りを入れる前（ShortTerm 込み）の古い結果で、もう作らない。
-  判定は本番と同じ（`tests/test_backtest.py` で screen_all と同じ候補になることを確かめている）。決算の除外なし・
+  今の判定（Core/Watch・フィボナッチの「止まった」）を過去の毎日に当てはめ、前の版（12-22 まで）と TOPIX に比べて、結果を
+  ブランチ `backtest-results` に置く（`git show origin/backtest-results:rebuild_picks.csv.gz`。`rebuild_*`）。数え方と合格の
+  目安は `docs/rebuild_plan_2026-12-23.md`。前の版の結果は `tq_*`・`fib_*`、足切りを入れる前（ShortTerm 込み）は `picks.csv.gz`。
+  判定は本番と同じ（`tests/test_backtest.py`・`test_backtest_fib.py` で同じ候補になることを確かめている）。決算の除外なし・
   今の銘柄リストだけ（上場廃止の銘柄は入らない）。2026-02〜07 は取っておく期間なので使わない。
 - 新天地流の過去の答え合わせ: `... /workflows/backtest_sh.yml/dispatches -f ref=main`。本番と同じ範囲の日足（1年）・
   週足（10年。途中の週は日足から作る）を作って `shintenchi.screen` をそのまま呼ぶ。8組に分けて同時に動かし、
-  `backtest-results` に `sh_picks.csv.gz`・`sh_pool.csv.gz` を置く（`stockbot/backtest_sh.py`）。
+  `backtest-results` に `rebuild_sh_*` を置く（`stockbot/backtest_sh.py`。前の版は `sh_picks.csv.gz`、それを120営業日でも
+  採点し直したものが `sh_picks_long.csv.gz`）。
 - 別の選び方（株価だけの4つ）の確かめ: `... /workflows/backtest_factors.yml/dispatches -f ref=main`。ルールは
   `docs/factor_test_plan.md`（結果を見る前に決めた。あとから変えない）。結果は `backtest-results` の `factor_*.csv`。
 - 思いつく限りの15個（大型株・配当・業種の乗り換え・買う時期）の確かめ: `... /workflows/backtest_ideas.yml/dispatches -f ref=main`。
@@ -168,18 +173,28 @@
 - 信用残のデータは無い（`passes_credit_risk` は何もしない）。
 - 決算日は JPX の決算発表予定日。載っていない会社は除外されない。発表日の前後3日（暦日）を外す。
 - 日足は100銘柄ずつまとめて取る（`config.toml` の history.batch。1銘柄ずつ取るのと同じ足になることを確認済み。0 にすると1銘柄ずつ）。
-- Core/Watch の押し目の判定は 2025-11 版のまま（2026-12-22 に右肩上がりの足切りを足した）。RSI は単純移動平均の計算で、チャートアプリの Wilder 式とは値がずれる。
+- RSI は 2026-12-23 から Wilder 式（TradingView などと同じ平滑化。直近75本だけで計算）。それまでは単純平均の式で、Wilder 式とは
+  値が大きくずれる（単純平均で 36〜40 のとき、Wilder 式ではだいたい 48〜56）。証券会社のアプリには単純平均の式のものもある。
+- 強い株が25日線まで休んだときの RSI（Wilder 式）は、だいたい 45〜60（架空の値動きでの計算）。Core の「40 以上」は、ほとんど
+  の押し目を通す確認用で、選ぶ条件ではない。
 - 地合いスコアは 2026-12-17 の修正まで、ほぼ毎日「やや強め・攻め寄り」だった（記録を見比べるときの注意）。
 - `WORKER_AUTH_TOKEN` の Secret は空（Worker は認証なしで受けている）。
 - Artifact のダウンロードは、この作業環境のプロキシで失敗しやすい。ログは REST で読む。
 
 - **右肩上がりの足切りの日足**は、絞る前の Core/Watch 候補だけ2年分を別に取る。候補の8割未満しか取れなければその日は
   足切りを休み（外さない）、1通目の頭に一言出る。外した日は Core・Watch の欄に「※右肩上がりの条件で◯銘柄を外した」。
-- **フィボナッチの枠**は、上げの波（下値と高値の組）ごとに「来た」「来そう」へ初めて入った日だけ出す。同じ銘柄が
-  「来そう」→「来た」と2回出ることはある。答え合わせの IN（23.6%の線）・目標（50%の線）・損切り（下値の1%下）は仮。
+- **フィボナッチの枠**は、上げの波（下値と高値の組）ごとに「来た」「来そう」「止まった」へ条件がそろって初めて入った日だけ
+  出す。同じ銘柄が「来そう」→「来た」→「止まった」と続けて出ることはある。買う目安は「止まった」だけ。
+- **新天地流の買い候補の答え合わせは最長120営業日**（2026-12-24 の日報から。それより前の候補は20営業日のまま）。4か月分の日足では
+  足りないので、1年分の日足で数える（`record.update_outcomes` の long_frames）。
+- 答え合わせのまとめ（`python -m stockbot.outcomes`）は、組み直した枠と前の版（`config.toml` の rules_since より前）を分けて出す。
 
 ## 変更の記録
 
+- 2026-12-23: 3つの枠を「1つの枠に考え方は1つ」に組み直した（ユーザーが案を見て「本番も変えてください」と了承）。Core/Watch は
+  点数（Edge・Theme・Fit）をやめて条件だけにし、RSI を 25〜40 → 40 以上（Wilder 式）、目標を直近20日の高値、損益比 1.5 以上に。
+  フィボナッチは RSI 30 以下と「止まった」を足し、損切りを近くした。新天地流は天井圏・下降を先に決め、上げすぎ（半年の安値から
+  50%超）を外し、右側のピンポイントを右側だけにし、買い候補の採点を120営業日にした。比べた結果は `docs/rebuild_2026-12-23.md`。
 - 2026-12-22: Cloudflare に Worker「stockbot-cron」を置いた（それまで存在せず、8:27 の起動は一度も無かった）。予備の定期実行は、
   Worker が失敗した日だけその日のうちに送るようにした。
 - 2026-12-22（決めたのは 12-18）: 右肩上がりの足切り（filter・standard）とフィボナッチ23.6%の枠（show）を追加。配信を

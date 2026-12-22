@@ -1,11 +1,12 @@
 name: stockbot-backtest
 
 # 過去の当てはめ（LINE には送らない）:
-# - 今の日報の Core・Watch を、右肩上がりの足切りなし・緩め・標準・厳しめ で過去の毎日に当てはめる
-# - フィボナッチ23.6%の枠を過去の毎日に当てはめる
-# 数え方と合格の目安は docs/trend_fib_plan_2026-12-22.md（結果を見る前に決めたもの）。
+# - 今の日報の Core・Watch（2026-12-23 に組み直した枠）を過去の毎日に当てはめる
+# - フィボナッチ23.6%の枠（止まった）を過去の毎日に当てはめる
+# - 前の版（backtest-results の tq_picks・fib_picks）と TOPIX に比べる
+# 数え方と合格の目安は docs/rebuild_plan_2026-12-23.md（結果を見る前に決めたもの）。
 # 約10年分の日足は初回に Yahoo から取り、キャッシュに置く（7日使わなければ消える）。
-# 結果はブランチ backtest-results に置く（tq_*・fib_*。ほかのファイルはそのまま残す）。
+# 結果はブランチ backtest-results に置く（rebuild_*。前の版の結果を含め、ほかのファイルはそのまま残す）。
 on:
   workflow_dispatch:
     inputs:
@@ -58,11 +59,17 @@ jobs:
           mkdir -p bt
           python -m stockbot.backtest download bt/history.npz
 
-      - name: Replay Core/Watch without and with the uptrend filter
+      - name: Get the results of the previous version
+        run: |
+          mkdir -p old
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          for f in tq_picks.csv.gz fib_picks.csv.gz; do git show "origin/backtest-results:$f" > "old/$f"; done
+
+      - name: Replay Core/Watch
         env:
           FIRST_DAY: ${{ inputs.first_day }}
           LAST_DAY: ${{ inputs.last_day }}
-        run: python -m stockbot.backtest run bt/history.npz bt/lists "$FIRST_DAY" "$LAST_DAY" off,loose,standard,strict 0
+        run: python -m stockbot.backtest run bt/history.npz bt/lists "$FIRST_DAY" "$LAST_DAY" standard 0
 
       - name: Replay the Fibonacci list
         env:
@@ -70,8 +77,10 @@ jobs:
           LAST_DAY: ${{ inputs.last_day }}
         run: python -m stockbot.backtest_fib run bt/history.npz bt/fib "$FIRST_DAY" "$LAST_DAY"
 
-      - name: Summarize
-        run: python -m stockbot.backtest_summary bt/lists/picks.csv.gz bt/lists/days.csv bt/fib/fib_picks.csv.gz bt/fib/fib_all.csv.gz bt/summary
+      - name: Compare with the previous version and TOPIX
+        run: >
+          python -m stockbot.backtest_summary lists old/tq_picks.csv.gz bt/lists/picks.csv.gz bt/lists/days.csv
+          old/fib_picks.csv.gz bt/fib/fib_picks.csv.gz bt/summary
 
       - name: Save the results to the backtest-results branch
         env:
@@ -82,10 +91,11 @@ jobs:
           git config user.email "stockbot@users.noreply.github.com"
           git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
           git checkout -q -B backtest-results origin/backtest-results
-          cp bt/lists/picks.csv.gz tq_picks.csv.gz
-          cp bt/lists/days.csv tq_days.csv
-          cp bt/fib/fib_picks.csv.gz bt/fib/fib_all.csv.gz bt/summary/* .
-          printf "右肩上がりの足切りとフィボナッチ23.6%%（docs/trend_fib_plan_2026-12-22.md）: tq_*・fib_*（%s〜%s、%s）\n" "$FIRST_DAY" "$LAST_DAY" "$GITHUB_SHA" >> README.md
-          git add tq_picks.csv.gz tq_days.csv tq_summary.csv tq_fib_extra.json fib_picks.csv.gz fib_all.csv.gz fib_summary.csv README.md
-          git commit -q -m "backtest: uptrend filter and Fibonacci list $FIRST_DAY..$LAST_DAY ($GITHUB_SHA)"
+          cp bt/lists/picks.csv.gz rebuild_picks.csv.gz
+          cp bt/lists/days.csv rebuild_days.csv
+          cp bt/fib/fib_picks.csv.gz rebuild_fib_picks.csv.gz
+          cp bt/summary/* .
+          printf "組み直した Core・Watch とフィボナッチ（docs/rebuild_plan_2026-12-23.md）: rebuild_*（%s〜%s、%s）\n" "$FIRST_DAY" "$LAST_DAY" "$GITHUB_SHA" >> README.md
+          git add rebuild_picks.csv.gz rebuild_days.csv rebuild_fib_picks.csv.gz rebuild_summary.csv rebuild_extra.json README.md
+          git commit -q -m "backtest: rebuilt Core/Watch and Fibonacci lists $FIRST_DAY..$LAST_DAY ($GITHUB_SHA)"
           git push -q origin HEAD:backtest-results

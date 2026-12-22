@@ -9,15 +9,18 @@ GitHub Actions の中で動かす（Yahoo に届くのは Actions だけ。.gith
 - 日報の日 D の候補は、D の前の営業日までの日足で作る（朝 8:27 の日報と同じ）。米国の指数は D より前の最後の2日。
 - 本番の銘柄ループは「4か月分」の日足で計算する。75日線は、その4か月に75本そろうときだけ使う（本番と同じ）。
   それ以外の線・RSI・ATR・出来高の平均は、直近の本数だけで決まるので、長い日足で計算しても同じ値になる。
+- RSI（Wilder 式）は、どの日も直近75本だけで計算する決まりなので、長い日足で計算しても本番と同じ値になる。
 - 決算の前後の除外はしない（過去の決算日が手に入らない）。信用残の除外も本番どおり無し。
 - 銘柄は今の銘柄リスト（途中で上場廃止になった銘柄は入らない＝生き残った銘柄だけ）。比べる相手の
   「同じ日に条件を問わず選んだ銘柄」も同じリストから選ぶので、選び方の差は比べられる。
 - 答え合わせは stockbot/record.py と同じルール（IN目安の指値・目標・損切り・20営業日）。
-- 右肩上がりの足切り（stockbot/trend_quality.py）も本番と同じ関数で、上位を選ぶ前に入れる。variants で
-  「足切りなし（off）」と段階ごと（loose / standard / strict）を一度に作れる（picks の variant 列）。
-  日足は10年分から、その日までの足で測る（本番は2年分を取るが、使うのは直近240本と移動平均だけなので同じ値）。
-- ShortTerm は 2026-12-22 にやめたので作らない（それまでの結果は backtest-results の picks.csv.gz に残る。
-  足切りつきの当てはめは tq_picks.csv.gz）。
+- Core・Watch の並べ方（きれいさ = R²）と右肩上がりの足切り（stockbot/trend_quality.py）も本番と同じ関数で、上位を
+  選ぶ前に入れる。variants で「足切りなし（off。外さずに並べるだけ）」と段階ごと（loose / standard / strict）を一度に
+  作れる（picks の variant 列）。日足は10年分から、その日までの足で測る（本番は2年分を取るが、使うのは直近240本と
+  移動平均だけなので同じ値）。
+- Watch は見張りで買う目安を出さないが、参考に「止まるのを待たずに同じ目安で買っていたら」の成績も付ける。
+- 2026-12-23 に組み直した枠の判定（docs/rebuild_plan_2026-12-23.md）。前の版の結果は backtest-results の
+  tq_picks.csv.gz、その前の ShortTerm 込みのものは picks.csv.gz に残る。
 """
 from __future__ import annotations
 
@@ -31,10 +34,11 @@ import pandas as pd
 from . import trend_quality as tq
 from .clock import holidays
 from .config import CFG
-from .market import calc_market_fit, calc_theme_score, ten_year_yield
+from .indicators import after_plunge, wilder_rsi
+from .market import ten_year_yield
 from .screen import (
-    HIGH_BETA_A, HIGH_BETA_B, MA_TOL_BASE, MAX_ATR_MULTIPLE, MAX_ATR_RATIO, MIN_AVG_TURNOVER, RSI_MAX,
-    RSI_MIN, VOLUME_SOLDOUT_RATIO, VOLUME_SPIKE_STRONG, VOLUME_SPIKE_WEAK,
+    HIGH_BETA_A, HIGH_BETA_B, LV, MA_TOL_BASE, MAX_ATR_MULTIPLE, MAX_ATR_RATIO, MIN_AVG_TURNOVER, RSI_MIN,
+    smoothness,
 )
 
 M = CFG["market"]
@@ -221,28 +225,20 @@ def ticker_days(ticker: str, dates: np.ndarray, o, h, l, c, v, report_day: np.nd
     h_s = pd.Series(h, index=idx)
     l_s = pd.Series(l, index=idx)
     df = pd.DataFrame({"open": o, "high": h, "low": l, "close": c, "vol": v}, index=idx)
-    df["ma5"] = c_s.rolling(5).mean()
     df["ma10"] = c_s.rolling(10).mean()
     df["ma25"] = c_s.rolling(25).mean()
     df["ma75"] = c_s.rolling(75).mean()
-    delta = c_s.diff()
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
-    rs = gain.rolling(14).mean() / loss.rolling(14).mean()
-    df["rsi"] = 100 - (100 / (1 + rs))
+    df["rsi"] = wilder_rsi(c)
     prev_c = c_s.shift(1)
     tr = pd.concat([h_s - l_s, (h_s - prev_c).abs(), (l_s - prev_c).abs()], axis=1).max(axis=1)
     df["atr"] = tr.rolling(14).mean()
     df["turn20"] = (c_s * v_s).rolling(20, min_periods=1).mean()
     df["atr60"] = df["atr"].rolling(60, min_periods=1).mean()
-    for n in (30, 20, 10, 5, 2):
-        df[f"v{n}"] = v_s.rolling(n, min_periods=1).mean()
     df["prev_close"] = prev_c
-    df["prev_vol"] = v_s.shift(1)
     df["ma25_prev"] = df["ma25"].shift(1)
-    df["high10"] = c_s.rolling(10, min_periods=1).max()
-    df["high5"] = c_s.rolling(5, min_periods=1).max()
-    df["low5"] = c_s.rolling(5, min_periods=1).min()
+    df["tp_high"] = h_s.rolling(int(LV["tp_days"]), min_periods=1).max()
+    df["sl_low"] = l_s.rolling(int(LV["sl_days"]), min_periods=1).min()
+    df["plunged"] = after_plunge(c, v)
     # 本番の「4か月分」の窓に入る本数（日報の日の4か月前から、その日まで）
     start = (pd.DatetimeIndex(report_day) - pd.DateOffset(months=WINDOW_MONTHS)).values.astype("datetime64[D]")
     pos = np.arange(len(dates))
@@ -254,9 +250,9 @@ def ticker_days(ticker: str, dates: np.ndarray, o, h, l, c, v, report_day: np.nd
 
 
 def judge(ticker: str, df: pd.DataFrame) -> pd.DataFrame:
-    """毎日の判定（足切り・Core/Watch と売買の目安）。"""
-    c, o, h, l = df["close"], df["open"], df["high"], df["low"]
-    ma5, ma10, ma25, ma75 = df["ma5"], df["ma10"], df["ma25"], df["ma75"]
+    """毎日の判定（足切り・Core/Watch と売買の目安）。stockbot/screen.py の judge_pullback を毎日に当てはめたもの。"""
+    c, o = df["close"], df["open"]
+    ma10, ma25, ma75 = df["ma10"], df["ma25"], df["ma75"]
     rsi, atr = df["rsi"], df["atr"]
     out = pd.DataFrame(index=df.index)
 
@@ -272,62 +268,22 @@ def judge(ticker: str, df: pd.DataFrame) -> pd.DataFrame:
     slope = (ma25 - df["ma25_prev"]) / df["ma25_prev"]
     trend = finite_trend & (ma10 >= ma25) & (ma25 >= ma75) & (c >= ma75) & (slope > 0)
 
-    # 押し目
-    tol = _tolerance(ticker)
-    dist = ((c - ma25).abs() / ma25).where(ma25 != 0, np.inf)
-    finite_pb = np.isfinite(c) & np.isfinite(ma25) & np.isfinite(rsi)
-    pullback = finite_pb & (dist <= tol) & (rsi >= RSI_MIN) & (rsi <= RSI_MAX)
+    # 浅い押し目（25日線のすぐ近く・RSI が下限以上）・大商いの急落の直後でない
+    dist = ((c - ma25).abs() / ma25).where(ma25 > 0, np.inf)
+    pullback = np.isfinite(rsi) & (dist <= _tolerance(ticker)) & (rsi >= RSI_MIN) & ~df["plunged"]
 
-    # Edge（calc_entry_edge）
-    edge = pd.Series(0, index=df.index, dtype=float)
-    edge += np.where(trend, 20, 0)
-    ts = pd.Series(0.0, index=df.index)
-    ok_ts = np.isfinite(ma25) & np.isfinite(df["ma25_prev"]) & np.isfinite(ma75)
-    spread = (ma25 - ma75) / ma75
-    ts += np.where(ok_ts & (slope > 0), np.minimum(10, slope * 2000), 0)
-    ts += np.where(ok_ts & (spread > 0), np.minimum(10, spread * 50), 0)
-    ts = np.floor(np.clip(ts, 0, 20))       # int() と同じ（0 以上なので切り捨て）
-    edge += ts
-    finite_d = np.isfinite(c) & np.isfinite(ma25) & (ma25 > 0)
-    edge += np.where(finite_d & (dist <= tol * 0.5), 20,
-                     np.where(finite_d & (dist <= tol), 15, np.where(finite_d & (dist <= tol * 2), 5, 0)))
-    rsi_f = np.isfinite(rsi)
-    edge += np.where(rsi_f & (rsi >= RSI_MIN) & (rsi <= 32), 15, np.where(rsi_f & (rsi > 32) & (rsi <= RSI_MAX), 5, 0))
-    v30, v20, v10, v5, last2, last = df["v30"], df["v20"], df["v10"], df["v5"], df["v2"], df["vol"]
-    has30 = df["window"] >= 30
-    soldout = has30 & np.isfinite(v30) & (last < v30 * VOLUME_SOLDOUT_RATIO)
-    weak = has30 & np.isfinite(v30) & (v5 > v30 * VOLUME_SPIKE_WEAK)
-    strong = has30 & np.isfinite(v30) & (last > v30 * VOLUME_SPIKE_STRONG)
-    cycle = has30 & (v20 > v10) & (v10 > v5) & (last2 > v5)
-    edge += np.where(cycle & ~strong, 20, 0) + np.where(soldout, 5, 0) - np.where(weak, 15, 0) - np.where(strong, 20, 0)
-    body = (c - o).abs()
-    rng = h - l
-    lower = np.where(c > o, c - l, o - l)
-    long_lower = np.isfinite(rng) & (rng > 0) & np.isfinite(lower) & np.isfinite(body) & (lower / rng > 0.35) & (lower > body)
-    edge += np.where(long_lower, 10, 0)
-    edge = np.clip(edge, 0, 100).astype(int)
-
-    # 売買の目安（calc_entry_price / calc_take_profit / calc_stop_loss）
-    ok_e = np.isfinite(ma5) & np.isfinite(ma10) & np.isfinite(ma25)
-    entry = np.where(ok_e, np.floor(ma5 * 0.2 + ma10 * 0.2 + ma25 * 0.6), np.nan)
-    ok_tp = np.isfinite(df["high10"]) & np.isfinite(ma10)
-    tp = np.where(ok_tp, np.floor(df["high10"] * 0.6 + ma10 * 0.4), np.floor(c))
-    cands = np.vstack([df["low5"].to_numpy(), (ma25 * 0.985).to_numpy(), (c * 0.97).to_numpy()])
-    sl = np.floor(np.nanmin(np.where(np.isfinite(cands), cands, np.inf), axis=0))
-    risk = np.maximum(0, entry - sl)
-    reward = np.maximum(0, tp - entry)
+    # 売買の目安（trade_levels）と下げ止まり（turned_up）
+    entry, tp = np.floor(c), np.floor(df["tp_high"])
+    sl = np.floor(np.minimum(df["sl_low"] * (1 - LV["sl_low_margin"]), ma25 * (1 - LV["sl_ma_margin"])))
+    risk, reward = entry - sl, tp - entry
     rr = np.where((risk > 0) & (reward > 0), reward / np.where(risk > 0, risk, 1), 0.0)
-    rr = np.where(np.isfinite(entry), rr, 0.0)
-    rr_edge = np.where(rr < 0.8, np.maximum(0, edge - 10), np.where(rr >= 1.5, np.minimum(100, edge + 5), edge))
+    turned = (c > df["prev_close"]) & (c >= o)
 
-    cw = base & trend & pullback
-    cls = np.where(cw & (edge >= L["core_min_edge"]), "core", np.where(cw & (edge >= L["watch_min_edge"]), "watch", ""))
-
+    cw = base & trend & pullback & (rr >= LV["min_rr"])
     out["base"] = base
-    out["cls"] = cls
-    out["edge_raw"] = edge
-    out["edge"] = rr_edge
+    out["cls"] = np.where(cw & turned, "core", np.where(cw, "watch", ""))
     out["entry"], out["tp"], out["sl"], out["rr"] = entry, tp, sl, rr
+    out["rsi"] = rsi
     out["price"] = np.where(np.isfinite(c), np.floor(c), 0)
     out["report_day"] = df["report_day"]
     return out
@@ -371,19 +327,6 @@ def evaluate(o, h, l, c, s: int, entry: float, tp: float, sl: float, market_entr
 # 過去の毎日に当てはめる
 # ==========================================
 
-def _theme_fit_rank(sector: str, regime: str, edge: int) -> tuple[int, int, float]:
-    market = {"regime": regime}
-    theme = calc_theme_score(sector, market)
-    fit = calc_market_fit(sector, market)
-    if regime == "risk_on":
-        w = (0.60, 0.20, 0.15)
-    elif regime == "risk_off":
-        w = (0.50, 0.25, 0.20)
-    else:
-        w = (0.55, 0.25, 0.15)
-    return theme, fit, float(edge * w[0] + theme * w[1] + fit * w[2])
-
-
 def default_variants() -> tuple[str, ...]:
     """本番と同じ選び方: 足切りが filter ならその段階、そうでなければ足切りなし（off）。"""
     s = tq.settings()
@@ -394,7 +337,7 @@ def replay(h: dict, universe: pd.DataFrame, first_day: str, last_day: str, sampl
            seed: int = 20261217, log=print, variants: tuple[str, ...] | None = None) -> dict:
     """戻り値: {"picks": 候補ごとの結果, "pool": 同じ日の比べる相手の結果, "days": 日ごとの地合い}
 
-    variants: 右肩上がりの足切りの入れ方（"off" = 足切りなし、"loose" / "standard" / "strict" = その段階で外す）。
+    variants: 右肩上がりの足切りの入れ方（"off" = 外さずに並べるだけ、"loose" / "standard" / "strict" = その段階で外す）。
     既定は本番と同じ（default_variants）。picks の variant 列に、どの入れ方で選んだかが入る。
     """
     variants = tuple(variants or default_variants())
@@ -461,7 +404,8 @@ def replay(h: dict, universe: pd.DataFrame, first_day: str, last_day: str, sampl
         if key not in tq_cache:
             d, *_, c_ = per[t]
             k = int(np.searchsorted(d, np.datetime64(day, "D"), side="right"))
-            close = pd.Series(c_[:k], index=pd.DatetimeIndex(d[:k]))
+            a = max(0, k - 320)                    # 使うのは直近240本と、20本前の200日線まで
+            close = pd.Series(c_[a:k], index=pd.DatetimeIndex(d[a:k]))
             tq_cache[key] = tq.evaluate(close, bench, tq_s)
         return tq_cache[key]
 
@@ -498,31 +442,24 @@ def replay(h: dict, universe: pd.DataFrame, first_day: str, last_day: str, sampl
         ts = pd.Timestamp(day)
         regime = reg.at[day, "regime"] if day in reg.index else "neutral"
         g = by_day.get(ts)
-        rows = []
-        if g is not None:
-            for _, r in g.iterrows():
-                theme, fit, fr = _theme_fit_rank(r["sector"], regime, int(r["edge"]))
-                rows.append((r["cls"], -fr, r["uorder"], r, theme, fit, fr))
-        need_tq = any(v != "off" for v in variants)
+        rows = [] if g is None else [(r, trend(r["ticker"], day)) for _, r in g.iterrows()]
         for variant in variants:
             for kind, top in (("core", L["max_core"]), ("watch", L["max_watch"])):
-                pool_k = [x for x in rows if x[0] == kind]
+                pool_k = [x for x in rows if x[0]["cls"] == kind]
                 if variant != "off" and tq_s.get(f"apply_{kind}", True):
-                    pool_k = [x for x in pool_k if trend(x[3]["ticker"], day)["pass"][variant]]
-                lst = sorted(pool_k, key=lambda x: (x[1], x[2]))[:top]
-                for rank, x in enumerate(lst, 1):
-                    r = x[3]
+                    pool_k = [x for x in pool_k if x[1]["pass"][variant]]
+                lst = sorted(pool_k, key=lambda x: (-smoothness({"tq": x[1]}), x[0]["uorder"]))[:top]
+                for rank, (r, m) in enumerate(lst, 1):
                     key = (r["ticker"], day)
                     if key not in eval_cache:
                         eval_cache[key] = run_eval(r["ticker"], r["report_day"], r["entry"], r["tp"], r["sl"])
-                    m = trend(r["ticker"], day) if need_tq else {}
                     picks.append({
                         "variant": variant, "data_date": str(day), "date": str(np.datetime64(r["report_day"], "D")),
                         "list": kind, "rank": rank, "ticker": r["ticker"], "name": r["name"], "sector": r["sector"],
-                        "regime": regime, "edge": int(r["edge"]), "price": r["price"], "entry": r["entry"], "tp": r["tp"],
-                        "sl": r["sl"], "rr": r["rr"], "theme": x[4], "fit": x[5], "final_rank": x[6],
+                        "regime": regime, "rsi": r["rsi"], "price": r["price"], "entry": r["entry"], "tp": r["tp"],
+                        "sl": r["sl"], "rr": r["rr"],
                         "tq_annual": m.get("annual"), "tq_r2": m.get("r2"), "tq_recent": m.get("recent_share"),
-                        "tq_dd": m.get("max_dd"), **{f"tq_{k}": m["pass"][k] for k in (tq.TIERS if m else ())},
+                        "tq_dd": m.get("max_dd"), **{f"tq_{k}": m["pass"][k] for k in tq.TIERS},
                         **eval_cache[key],
                     })
         # 比べる相手: その日に足切りを通った銘柄から（多ければ sample 銘柄をくじ引き）。同じルールで答え合わせ

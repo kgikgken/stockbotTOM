@@ -4,7 +4,7 @@ import pandas as pd
 
 import shintenchi
 from stockbot import notify, pipeline
-from stockbot.report import MAX_CHARS, split_message
+from stockbot.report import CORE_TITLE, FIB_TITLE, MAX_CHARS, WATCH_TITLE, split_message
 from stockbot.screen import Refs
 
 
@@ -13,12 +13,11 @@ def _refs():
     return Refs(universe=pd.DataFrame(columns=["ticker", "name", "sector"]), earnings=empty, credit=empty)
 
 
-def _core(ticker):
+def _core(ticker, cls="core"):
     return {
-        "ticker": ticker, "name": "テスト", "sector": "機械", "class": "core",
-        "entry_edge": 80, "theme_score": 70, "market_fit": 80, "final_rank": 70.0,
-        "price": 1000, "buy_low": 980, "buy_high": 1000, "tp": 1100, "sl": 950,
-        "entry_price": 990, "rr": 2.2, "news_score": 0, "news_flag": "", "reasons": "",
+        "ticker": ticker, "name": "テスト", "sector": "機械", "class": cls, "price": 1000, "ma25": 996, "rsi": 52.4,
+        "entry_price": 1000, "tp": 1060, "sl": 970, "rr": 2.0,
+        "tq": {"ok": True, "annual": 0.42, "r2": 0.912, "pass": {"standard": True}, "why": []},
     }
 
 
@@ -43,12 +42,15 @@ def test_three_messages_with_warning_on_core(monkeypatch):
     msgs = pipeline.build_report(refs=_refs(), today="2026-12-18").messages
     assert len(msgs) == 3
     assert msgs[0].startswith("📅 2026-12-18 stockbotTOM 日報")
-    assert "◆ 今日の相場3行まとめ" in msgs[0] and "◆ Core（本命候補）" in msgs[0]     # 1通目＝まとめ＋Core
-    core_msg = msgs[0].split("◆ Core（本命候補）")[1]
+    assert "◆ 今日の相場3行まとめ" in msgs[0] and CORE_TITLE in msgs[0]               # 1通目＝まとめ＋Core
+    assert "・買う目安が出たのは Core 2銘柄。Watchは見張り。" in msgs[0]
+    core_msg = msgs[0].split(CORE_TITLE)[1]
+    assert "   IN目安: 1000円（今の株価）\n   TP目安: 1060円（+6.0%） / SL目安: 970円（-3.0%） / RR: 2.0\n" in core_msg
+    assert "   1年の上がり方: 年+42% / きれいさ 0.91 / RSI 52\n" in core_msg
     assert "⚠ 新天地流: 週足は天井圏（相場の一生の右側） / 高値圏で値動きが荒い" in core_msg
     block_2222 = core_msg.split("2222.T")[1]
     assert "⚠" not in block_2222
-    assert msgs[1].startswith("◆ Watch（注目候補）") and "◆ フィボナッチ23.6%（来た・来そう）" in msgs[1]
+    assert msgs[1].startswith(WATCH_TITLE) and FIB_TITLE in msgs[1]
     assert msgs[2].startswith("◆ 相場の一生チェック（新天地流）")
     assert "ShortTerm" not in "".join(msgs) and "X投稿用メモ" not in "".join(msgs)
 
@@ -70,30 +72,58 @@ def test_shintenchi_failure_does_not_break_report(monkeypatch):
     assert "エラー" in msgs[2]
 
 
-def _down_to_the_line(end="2026-12-21"):
-    """下値2,990 → 高値3,950 → 23.6%の帯に初めて入った日で終わる終値（いであの例の形）。"""
-    c = np.interp(np.arange(97), [0, 30, 70, 100], [3100, 2990, 3950, 3150])
-    return pd.DataFrame({"Close": c}, index=pd.bdate_range(end=end, periods=len(c)))
+def test_watch_shows_the_sign_to_wait_for_and_no_levels(monkeypatch):
+    _patch_market(monkeypatch)
+    monkeypatch.setattr(pipeline, "screen_all", lambda market, refs, cutoff=None: ([], [_core("1111.T", "watch")], {}))
+    monkeypatch.setattr(pipeline, "fetch_daily_1y", lambda extras, cutoff=None: ({}, ""))
+    monkeypatch.setattr(pipeline, "run_shintenchi", lambda extras, cutoff=None, daily_1y=None: (None, "x"))
+    msgs = pipeline.build_report(refs=_refs(), today="2026-12-24").messages
+    assert "・買う目安に届いた銘柄はなし。見張りの銘柄が止まるのを待つ。" in msgs[0]
+    assert "今日は買う目安に届いた銘柄なし。" in msgs[0].split(CORE_TITLE)[1]
+    watch = msgs[1].split(FIB_TITLE)[0]
+    assert "1. 1111.T テスト / 機械\n   現値: 1000円 / 25日線: 996円\n   止まる合図: 1000円より高く終わる陽線\n" in watch
+    assert "IN目安" not in watch and "TP目安" not in watch
+
+
+def _bars(knots, end="2026-12-21"):
+    xs, ys = zip(*knots)
+    c = np.interp(np.arange(xs[-1] + 1), xs, ys)
+    o = np.r_[c[0], c[:-1]]
+    return pd.DataFrame({"Open": o, "High": np.maximum(o, c) * 1.002, "Low": np.minimum(o, c) * 0.998, "Close": c,
+                         "Volume": 1e6}, index=pd.bdate_range(end=end, periods=len(c)))
+
+
+# いであの例の形: 下値2,990 → 高値3,950 → まっすぐ 3,150 まで下げて止まる
+IDEA = [(0, 3100), (80, 2990), (120, 3950), (150, 3150), (151, 3150), (152, 3205)]
+
+
+def _down_to_the_line():
+    """23.6%の帯に初めて入った日で終わる日足。"""
+    return _bars(IDEA).iloc[:147]
 
 
 def _fib_extras():
-    return {"liquid": {"9768.T": ("いであ", "サービス業", None), "1111.T": ("A", "機械", None)},
-            "hard_ok": ["9768.T"], "breadth": shintenchi.BreadthCollector()}
+    return {"liquid": {"9768.T": ("いであ", "サービス業", None), "1111.T": ("A", "機械", None),
+                       "2222.T": ("B", "機械", None)},
+            "hard_ok": ["9768.T", "2222.T"], "breadth": shintenchi.BreadthCollector()}
 
 
-def test_fib_section_uses_only_stocks_that_passed_the_filters(monkeypatch):
+def test_fib_section_shows_levels_only_for_the_stopped(monkeypatch):
     _patch_market(monkeypatch)
-    df = _down_to_the_line()
+    daily = {"9768.T": _bars(IDEA), "1111.T": _bars(IDEA), "2222.T": _down_to_the_line()}
     monkeypatch.setattr(pipeline, "screen_all", lambda market, refs, cutoff=None: ([], [], _fib_extras()))
-    monkeypatch.setattr(pipeline, "fetch_daily_1y", lambda extras, cutoff=None: ({"9768.T": df, "1111.T": df}, ""))
+    monkeypatch.setattr(pipeline, "fetch_daily_1y", lambda extras, cutoff=None: (daily, ""))
     monkeypatch.setattr(pipeline, "run_shintenchi", lambda extras, cutoff=None, daily_1y=None: (None, "x"))
     rep = pipeline.build_report(refs=_refs(), today="2026-12-22")
-    text = rep.messages[1]
-    assert "1. 9768.T いであ / サービス業【来た】" in text and "1111.T" not in text      # 足切りを通っていない銘柄は出さない
-    assert "   上げの波: 2990円 → 3950円（+32%）" in text
-    assert "   IN目安(23.6%): 3217円 / 現値: 3257円（位置 28%）" in text
-    assert "   TP目安(50%): 3470円 / SL目安: 2960円" in text
-    assert rep.fib_result["n_checked"] == 1 and rep.fib_error == ""
+    assert "・買う目安が出たのは フィボナッチ 1銘柄。Watchは見張り。" in rep.messages[0]
+    text = rep.messages[1].split(FIB_TITLE)[1]
+    assert "1111.T" not in text                                    # 足切りを通っていない銘柄は出さない
+    stopped, watching = text.split("◇ 見張り（まだ止まっていない）")
+    assert "◇ 止まった（買う目安）\n1. 9768.T いであ / サービス業\n   IN目安: 3205円（今の株価・位置 22%）\n" in stopped
+    assert "   TP目安(50%): 3470円（+8.3%） / SL目安: 3112円（-2.9%） / RR: 2.8\n" in stopped
+    assert "   上げの波: 2990円 → 3950円（+32%） / 下げの途中のRSI " in stopped
+    assert "・2222.T B【来た】現値 3257円 / 23.6%の線 3217円 / RSI " in watching and "目安" not in watching
+    assert rep.fib_result["n_checked"] == 2 and rep.fib_error == ""
 
 
 def test_fib_failure_does_not_stop_the_other_messages(monkeypatch):
@@ -108,7 +138,7 @@ def test_fib_failure_does_not_stop_the_other_messages(monkeypatch):
     monkeypatch.setattr(pipeline.fib, "screen", boom)
     msgs = pipeline.build_report(refs=_refs(), today="2026-12-22").messages
     assert len(msgs) == 3 and "1111.T" in msgs[0]
-    assert "◆ フィボナッチ23.6%（来た・来そう）\n今日はエラーで作れませんでした" in msgs[1] and "bad data" in msgs[1]
+    assert f"{FIB_TITLE}\n今日はエラーで作れませんでした" in msgs[1] and "bad data" in msgs[1]
 
 
 def test_daily_fetch_failure_is_told_in_both_parts(monkeypatch):
@@ -143,7 +173,7 @@ def test_trend_quality_notes_in_the_messages(monkeypatch):
     info = {"mode": "filter", "tier": "standard", "skipped": False, "removed_core": 2, "removed_watch": 0}
     monkeypatch.setattr(pipeline, "screen_all", lambda market, refs, cutoff=None: ([], [], {"trend_quality": info}))
     msgs = pipeline.build_report(refs=_refs(), today="2026-12-22").messages
-    assert "※右肩上がりの条件で2銘柄を外した" in msgs[0].split("◆ Core（本命候補）")[1]
+    assert "※右肩上がりの条件で2銘柄を外した" in msgs[0].split(CORE_TITLE)[1]
     assert "右肩上がり" not in msgs[1]
     # 日足が足りない日は休みにして、1通目の頭で伝える
     info2 = {**info, "skipped": True, "removed_core": 0}

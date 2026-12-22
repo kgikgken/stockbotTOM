@@ -15,9 +15,12 @@ import os
 import traceback
 from datetime import datetime, timedelta
 
+import shintenchi
+
 from . import record
 from .clock import data_date, holidays_cover, in_window, is_trading_day, jst_now, target_session
 from .config import CFG
+from .data import trim_to
 from .notify import send_line
 from .pipeline import build_report
 from .references import refresh
@@ -73,6 +76,16 @@ def token_note(expires: str, now: datetime) -> str:
     return f"⚠️ 朝の起動に使う GitHub のトークンが {exp:%m/%d} に期限切れになります（作り直しが必要）"
 
 
+def with_missing_bars(frames: dict, long_frames: dict, cutoff) -> dict:
+    """答え合わせに日足が足りない候補（4か月より前に出て、1年分も取っていない銘柄）の分だけ、1年分を取って足す。"""
+    need = record.need_long_bars(frames, long_frames)
+    if not need:
+        return long_frames
+    got = {t: trim_to(df, cutoff) for t, df in shintenchi.fetch_daily(need, min_rows=1).items()}
+    print(f"run: 答え合わせのための日足 {len(got)}/{len(need)} 銘柄")
+    return {**long_frames, **got}
+
+
 def main() -> int:
     now = jst_now()
     dry = flag("DRY_RUN")
@@ -122,11 +135,12 @@ def main() -> int:
         rec["sectors"] = [{"name": x["name"], "chg": round(x["chg"], 2)} for x in report.top3_sectors]
         rec["trend_quality"] = report.extras.get("trend_quality")
         fr = report.fib_result or {}
-        rec["fib"] = {"mode": report.fib_mode, "checked": fr.get("n_checked"), "n": fr.get("n"),
+        rec["fib"] = {"mode": report.fib_mode, "checked": fr.get("n_checked"), "stopped": fr.get("n_tomatta"),
                       "kita": fr.get("n_kita"), "kisou": fr.get("n_kisou"), "error": report.fib_error or None}
         if report.fib_mode == "log":     # 記録だけのときは、出していない候補もここに残す
             rec["fib"]["candidates"] = [{k: r.get(k) for k in ("ticker", "kind", "pos", "low", "high", "entry", "tp", "sl")}
                                         for r in fr.get("candidates", [])]
+        rec["shintenchi"] = {k: (report.sh_result or {}).get(k) for k in ("n_candidates", "n_too_high", "n_not_right")}
         coverage = n_f / n_u if n_u else 0.0
         m = report.market
         print(f"run: 地合い {m['score']}点（{m['label']}） 米国4指数の平均 {m.get('us_avg')}% VIX {m.get('vix')} "
@@ -183,13 +197,14 @@ def main() -> int:
     if status == "ready" and report is not None:
         try:
             frames = report.extras.get("frames", {})
+            long_frames = with_missing_bars(frames, report.extras.get("frames_1y") or {}, d_date)
             picks = record.picks_from_lists(rec["lists"], target)
             if dry:
-                out = record.update_outcomes(frames, d_date, extra_picks=picks, save=False)
+                out = record.update_outcomes(frames, d_date, extra_picks=picks, save=False, long_frames=long_frames)
             else:
                 if rec["status"] == "sent":
                     record.save_picks(picks)
-                out = record.update_outcomes(frames, d_date)
+                out = record.update_outcomes(frames, d_date, long_frames=long_frames)
             print(record.summarize(out))
         except Exception:
             traceback.print_exc()

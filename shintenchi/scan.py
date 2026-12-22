@@ -18,6 +18,8 @@ MIN_SCORE = 40               # これ未満の買い候補は出さない（日�
 DEAD_RANGE = 0.05            # 60日の値幅が5%未満で、
 DEAD_ATR = 0.007             # 1日の値幅の平均も0.7%未満なら、値が張り付いた銘柄として外す
 MIN_RR = 0.6                 # 目標が買い目安に近すぎる（損益比0.6未満）候補は出さない
+HALF_YEAR_DAYS = 150         # 上げすぎを見る期間（約半年: 抜ける前の26週＋抜けてからの4週）
+MAX_RUNUP = 0.50             # その期間の安値からこれを超えて上げた銘柄は、もう遅いので買い候補にしない
 MAX_CHARS = 4800             # LINE の1通は5000文字まで
 
 RIGHT_STAGES = ("天井圏", "下降")
@@ -176,7 +178,7 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
     c = float(d["Close"].iloc[-1])
     rec = {
         "ticker": ticker, "name": name, "sector": sector, "price": c, "stage": stage,
-        "dangers": dangers, "candidate": None, "bottom": None,
+        "dangers": dangers, "candidate": None, "bottom": None, "too_high": False,
         "signal_keys": list(signals) + list(weekly_bottoms) + list(bottoms),   # ログ用（出た数を数える）
     }
 
@@ -255,8 +257,15 @@ def evaluate(ticker: str, name: str, sector: str, d_raw: pd.DataFrame,
             "buy_low": buy_lo, "buy_high": buy_hi, "sl": sl, "tp": tp, "rr": r,
         }
 
-    # 底打ち候補（右側のピンポイント）
-    if bottoms and not dangers:
+        # 約半年の安値から上げすぎた銘柄は外す（too_high はログ用。出るはずだったのに外した数）
+        low_half = float(d["Low"].iloc[-HALF_YEAR_DAYS:].min())
+        if low_half > 0 and c / low_half - 1.0 > MAX_RUNUP:
+            rec["too_high"] = score >= MIN_SCORE
+            rec["candidate"] = None
+
+    # 底打ち候補（右側のピンポイント）。右側（天井圏・下降）の銘柄だけ
+    rec["not_right"] = bool(bottoms) and not dangers and stage not in RIGHT_STAGES   # ログ用（右側でないので外した数）
+    if bottoms and not dangers and stage in RIGHT_STAGES:
         kind = next(k for k in BOTTOM_ORDER if k in bottoms)
         low = bottoms[kind]["low"]
         m25 = float(d["ma25"].iloc[-1])
@@ -280,6 +289,7 @@ def screen(daily: Dict[str, Tuple[str, str, pd.DataFrame]],
     errors = 0
     sig_counts: Dict[str, int] = {}
     danger_counts: Dict[str, int] = {}
+    n_too_high = n_not_right = 0
     for ticker, (name, sector, d_raw) in daily.items():
         try:
             rec = evaluate(ticker, name, sector, d_raw, weekly.get(ticker))
@@ -295,6 +305,8 @@ def screen(daily: Dict[str, Tuple[str, str, pd.DataFrame]],
             sig_counts[k] = sig_counts.get(k, 0) + 1
         for k in rec["dangers"]:
             danger_counts[k] = danger_counts.get(k, 0) + 1
+        n_too_high += int(rec["too_high"])
+        n_not_right += int(rec["not_right"])
         base = {k: rec[k] for k in ("ticker", "name", "sector", "price", "stage")}
         if rec["candidate"] and rec["candidate"]["score"] >= MIN_SCORE:
             cands.append({**base, **rec["candidate"]})
@@ -316,6 +328,8 @@ def screen(daily: Dict[str, Tuple[str, str, pd.DataFrame]],
         "n_daily": len(daily),
         "n_weekly": sum(1 for t in daily if t in weekly),
         "errors": errors,
+        "n_too_high": n_too_high,
+        "n_not_right": n_not_right,
         "signal_counts": dict(sorted(sig_counts.items(), key=lambda x: -x[1])),
         "danger_counts": dict(sorted(danger_counts.items(), key=lambda x: -x[1])),
     }
@@ -349,7 +363,7 @@ def build_message(result: Optional[dict], error: str = "") -> str:
     lines.append("◇ 地合い")
     lines.extend(br.lines(result.get("breadth") or {}))
     lines.append("")
-    lines.append("◇ 左側の買い候補（底練り→上昇で買う）")
+    lines.append("◇ 左側の買い候補（底練り→上昇で買い、長く持つ）")
     if not result["weekly_ok"]:
         lines.append("※週足が取れず、今日は日足だけで判定。")
     cands = result["candidates"]

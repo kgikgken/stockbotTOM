@@ -6,11 +6,14 @@
 - data/outcomes.csv       … 答え合わせ（毎回、新しい日足で計算し直す）
 
 答え合わせのルール（config の [run]）
-- Core・Watch・新天地流の買い候補・フィボナッチ23.6%: IN目安に指値。fill_days 営業日のうちに安値が届けば買えた
-  （寄りが下なら寄りで）。買えたら、損切り（安値が SL 以下）→ 目標（高値が TP 以上）の順に見て、hold_days 営業日で
-  終わり（終値）。同じ日に両方届いたら損切りにする（悪いほうに数える）。
-  フィボナッチは IN目安 = 23.6%の線、目標 = 50%の線、損切り = 下値の1%下（仮。確かめで決める）。
+- 対象は、買う目安（IN・TP・SL）を出したものだけ: Core・フィボナッチの「止まった」・新天地流。
+  見張り（Watch、フィボナッチの来た・来そう）は入れない。
+- Core・フィボナッチ・新天地流の買い候補: IN目安に指値。fill_days 営業日のうちに安値が届けば買えた（寄りが下なら
+  寄りで）。買えたら、損切り（安値が SL 以下）→ 目標（高値が TP 以上）の順に見て、hold_days 営業日で終わり（終値）。
+  同じ日に両方届いたら損切りにする（悪いほうに数える）。新天地流の買い候補だけは長く持つ枠なので hold_days_sh_buy。
 - 新天地流の底打ち候補: 日報の日の寄りで買い、損切り・目標・hold_days。
+- 2026-12-23 に3つの枠を組み直した。rules_since より前の日報の候補は、前の版として分けて数える（前の版は Watch も
+  買う目安を出していて、フィボナッチは23.6%の線が IN、新天地流の買い候補も20営業日で採点）。
 - ShortTerm（2026-12-22 にやめた。過去の分だけ）: 日報の日の寄りで買い、short_days 営業日のうちに TP に届いたか。
 """
 from __future__ import annotations
@@ -30,6 +33,7 @@ TRIGGER_COLS = ["started", "source", "target", "action", "note"]
 PICK_COLS = ["date", "list", "ticker", "name", "price", "entry", "tp", "sl"]
 OUTCOME_COLS = ["date", "list", "ticker", "name", "entry", "tp", "sl", "status",
                 "fill_date", "fill_price", "exit_date", "exit_price", "ret_pct", "days", "checked"]
+RULES_SINCE = str(R["rules_since"])        # この日の日報から、組み直した枠（2026-12-23）
 LIST_NAMES = {"core": "Core", "watch": "Watch", "fib": "フィボナッチ23.6%", "short": "ShortTerm（やめた一覧）",
               "sh_buy": "新天地流・買い", "sh_bottom": "新天地流・底打ち"}
 MARKET_ENTRY = ("short", "sh_bottom")      # 寄りで買う一覧（それ以外は IN目安の指値）
@@ -134,20 +138,14 @@ def compact_lists(report) -> dict:
     """記録に残す候補（文面に出たもの）。Core/Watch には右肩上がりの指標（tq）も残す。"""
     from .trend_quality import brief
 
-    keep_cw = ("ticker", "name", "sector", "class", "entry_edge", "theme_score", "market_fit", "final_rank",
-               "price", "entry_price", "tp", "sl", "rr", "reasons", "sh_warn")
+    keep_cw = ("ticker", "name", "sector", "class", "price", "ma25", "rsi", "entry_price", "tp", "sl", "rr", "sh_warn")
     out = {
-        "core": [{**{k: r.get(k) for k in keep_cw}, "tq": brief(r.get("tq"))} for r in report.core],
-        "watch": [{**{k: r.get(k) for k in keep_cw}, "tq": brief(r.get("tq"))} for r in report.watch],
+        key: [{**{k: r.get(k) for k in keep_cw}, "tq": brief(r.get("tq"))} for r in rows]
+        for key, rows in (("core", report.core), ("watch", report.watch))
     }
     if getattr(report, "fib_mode", "off") == "show" and getattr(report, "fib_result", None):
-        out["fib"] = [
-            {"ticker": r["ticker"], "name": r["name"], "sector": r.get("sector"), "kind": r["kind"],
-             "pos": _round(r["pos"], 3), "low": _round(r["low"]), "high": _round(r["high"]), "low_date": r["low_date"],
-             "high_date": r["high_date"], "swing": _round(r["swing"], 3), "price": r["price"], "entry": r["entry"],
-             "tp": r["tp"], "sl": r["sl"]}
-            for r in report.fib_result.get("candidates", [])
-        ]
+        out["fib"] = [_fib_row(r) for r in report.fib_result.get("candidates", [])]
+        out["fib_watch"] = [_fib_row(r) for r in report.fib_result.get("watch", [])]
     sh = report.sh_result or {}
     out["sh_buy"] = [
         {"ticker": r["ticker"], "name": r["name"], "price": _round(r.get("price")), "stage": r.get("stage"),
@@ -160,6 +158,14 @@ def compact_lists(report) -> dict:
          "tp": _round(r.get("tp")), "sl": _round(r.get("sl"))}
         for r in sh.get("bottoms", [])
     ]
+    return out
+
+
+def _fib_row(r: dict) -> dict:
+    out = {k: r.get(k) for k in ("ticker", "name", "sector", "kind", "low_date", "high_date", "price", "line236",
+                                 "entry", "tp", "sl")}
+    out.update({k: _round(r.get(k), nd) for k, nd in (("pos", 3), ("swing", 3), ("low", 2), ("high", 2), ("rsi", 1),
+                                                      ("rsi_low", 1), ("rr", 2))})
     return out
 
 
@@ -179,9 +185,10 @@ def _num(x) -> str:
 
 
 def picks_from_lists(lists: dict, target: date) -> list[dict]:
+    """答え合わせに入れる候補（買う目安を出したものだけ。Watch と、フィボナッチの来た・来そうは見張りなので入れない）。"""
     rows = []
     d = target.isoformat()
-    for r in lists.get("core", []) + lists.get("watch", []):
+    for r in lists.get("core", []):
         rows.append({"date": d, "list": r["class"], "ticker": r["ticker"], "name": r["name"], "price": r["price"],
                      "entry": r["entry_price"], "tp": r["tp"], "sl": r["sl"]})
     for r in lists.get("fib", []):
@@ -248,7 +255,16 @@ def _f(x) -> float:
         return np.nan
 
 
-def evaluate_pick(pick: dict, bars: pd.DataFrame, hold_days: int, fill_days: int, short_days: int) -> dict:
+def hold_days_for(lst: str, day: str) -> int:
+    """最長で何営業日持つか。新天地流の買い候補は、組み直した日の日報から長くした。"""
+    if lst == "short":
+        return R["short_days"]
+    if lst == "sh_buy" and str(day) >= RULES_SINCE:
+        return R["hold_days_sh_buy"]
+    return R["hold_days"]
+
+
+def evaluate_pick(pick: dict, bars: pd.DataFrame, hold_days: int, fill_days: int) -> dict:
     """1つの候補の結果。bars は日報の日（pick['date']）以降の日足（Open/High/Low/Close）。"""
     out = {"status": "途中", "fill_date": "", "fill_price": "", "exit_date": "", "exit_price": "",
            "ret_pct": "", "days": ""}
@@ -277,8 +293,7 @@ def evaluate_pick(pick: dict, bars: pd.DataFrame, hold_days: int, fill_days: int
     out["fill_date"], out["fill_price"] = dates[fi], round(fill, 2)
 
     # 売り
-    horizon = short_days if lst == "short" else hold_days
-    last = fi + horizon - 1
+    last = fi + hold_days - 1
     exit_i, exit_p, status = None, None, None
     for j in range(fi, min(len(bars), last + 1)):
         first = j == fi
@@ -303,47 +318,72 @@ def evaluate_pick(pick: dict, bars: pd.DataFrame, hold_days: int, fill_days: int
     return out
 
 
+def _starts_by(df: pd.DataFrame | None, day: str) -> bool:
+    """日足が日報の日の前から始まっているか（途中から始まる日足で答え合わせすると、買った日を取り違える）。"""
+    if df is None or len(df) == 0:
+        return False
+    first = pd.Timestamp(df.index[0])
+    if first.tzinfo is not None:
+        first = first.tz_localize(None)
+    return first.normalize() <= pd.Timestamp(day)
+
+
+def _old_outcomes() -> pd.DataFrame:
+    p = path("outcomes")
+    return pd.read_csv(p, dtype=str).fillna("") if p.exists() else pd.DataFrame(columns=OUTCOME_COLS)
+
+
+def need_long_bars(frames: dict, long_frames: dict | None = None) -> list[str]:
+    """まだ終わっていない候補のうち、手元の日足が日報の日まで届かない銘柄（1年分を取り直す）。"""
+    done = {(r["date"], r["list"], r["ticker"]) for r in _old_outcomes().to_dict("records") if r["status"] in FINAL}
+    out = []
+    for pk in load_picks().to_dict("records"):
+        if (pk["date"], pk["list"], pk["ticker"]) in done:
+            continue
+        if not any(_starts_by((f or {}).get(pk["ticker"]), pk["date"]) for f in (frames, long_frames)):
+            out.append(pk["ticker"])
+    return list(dict.fromkeys(out))
+
+
 def update_outcomes(frames: dict, checked: date, extra_picks: list[dict] | None = None,
-                    save: bool = True) -> pd.DataFrame:
+                    save: bool = True, long_frames: dict | None = None) -> pd.DataFrame:
     """配信した候補を、取った日足で答え合わせし直す。終わった結果は日足が取れなくなっても残す。
 
+    frames は日報の銘柄ループの日足（4か月分）、long_frames は1年分（長く持つ候補はこちらでないと足りない）。
     お試し実行は save=False（ファイルは変えない）。extra_picks はまだ保存していない今回の候補。
     """
     picks = load_picks()
     if extra_picks:
         extra = pd.DataFrame(extra_picks, columns=PICK_COLS).astype(str)
         picks = pd.concat([picks[~picks["date"].isin(set(extra["date"]))], extra], ignore_index=True)
-    p = path("outcomes")
-    old = pd.read_csv(p, dtype=str).fillna("") if p.exists() else pd.DataFrame(columns=OUTCOME_COLS)
-    old_final = {(r["date"], r["list"], r["ticker"]): r for r in old.to_dict("records") if r["status"] in FINAL}
+    old = {(r["date"], r["list"], r["ticker"]): r for r in _old_outcomes().to_dict("records")}
     rows = []
     for pk in picks.to_dict("records"):
         key = (pk["date"], pk["list"], pk["ticker"])
-        if key in old_final:
-            rows.append(old_final[key])
+        if key in old and old[key]["status"] in FINAL:
+            rows.append(old[key])
             continue
-        df = frames.get(pk["ticker"])
+        df = next((f[pk["ticker"]] for f in (frames, long_frames or {}) if _starts_by(f.get(pk["ticker"]), pk["date"])),
+                  None)
+        if df is None and key in old:       # 日足が足りない日は、前に数えたところまでを残す
+            rows.append(old[key])
+            continue
         res = {"status": "途中", "fill_date": "", "fill_price": "", "exit_date": "", "exit_price": "",
                "ret_pct": "", "days": ""}
         if df is not None:
             bars = ohlc(df)
             bars = bars[bars.index >= pd.Timestamp(pk["date"])]
-            res = evaluate_pick(pk, bars, R["hold_days"], R["fill_days"], R["short_days"])
+            res = evaluate_pick(pk, bars, hold_days_for(pk["list"], pk["date"]), R["fill_days"])
         rows.append({**{k: pk[k] for k in ("date", "list", "ticker", "name", "entry", "tp", "sl")},
                      **res, "checked": checked.isoformat()})
     df = pd.DataFrame(rows, columns=OUTCOME_COLS)
     if save:
-        df.to_csv(p, index=False, encoding="utf-8", lineterminator="\n")
+        df.to_csv(path("outcomes"), index=False, encoding="utf-8", lineterminator="\n")
     return df
 
 
-def summarize(outcomes: pd.DataFrame) -> str:
-    """一覧ごとのまとめ（python -m stockbot.outcomes で表示）。"""
-    if outcomes is None or len(outcomes) == 0:
-        return "まだ答え合わせする候補がありません。"
-    df = outcomes.copy()
-    df["ret"] = pd.to_numeric(df["ret_pct"], errors="coerce")
-    lines = [f"答え合わせ（{df['date'].min()}〜{df['date'].max()} の日報、{len(df)} 件）"]
+def _summary_lines(df: pd.DataFrame) -> list[str]:
+    lines = []
     for key, name in LIST_NAMES.items():
         g = df[df["list"] == key]
         if len(g) == 0:
@@ -358,4 +398,19 @@ def summarize(outcomes: pd.DataFrame) -> str:
         parts.append("、".join(f"{s} {int(cnt.get(s, 0))}" for s in ("目標到達", "損切り", "期限", "買えず", "途中")
                               if cnt.get(s, 0)))
         lines.append(" / ".join(parts))
+    return lines
+
+
+def summarize(outcomes: pd.DataFrame) -> str:
+    """一覧ごとのまとめ（python -m stockbot.outcomes で表示）。組み直した枠（rules_since から）と前の版を分ける。"""
+    if outcomes is None or len(outcomes) == 0:
+        return "まだ答え合わせする候補がありません。"
+    df = outcomes.copy()
+    df["ret"] = pd.to_numeric(df["ret_pct"], errors="coerce")
+    lines = [f"答え合わせ（{df['date'].min()}〜{df['date'].max()} の日報、{len(df)} 件）"]
+    new = df["date"].astype(str) >= RULES_SINCE
+    for title, g in ((f"■ 組み直した枠（{RULES_SINCE} の日報から）", df[new]), ("■ 前の版", df[~new])):
+        if len(g):
+            lines.append(title)
+            lines.extend(_summary_lines(g))
     return "\n".join(lines)
