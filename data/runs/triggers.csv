@@ -16,3 +16,4 @@ started,source,target,action,note
 2026-12-30 12:37,schedule,2026-12-30,skip,2026-12-30 向けの日報は送信済み
 2026-12-31 08:36,worker,2027-01-04,skip,東証の休業日
 2026-12-31 12:47,schedule,2027-01-04,skip,Worker から起動しているので、GitHub の定期実行では送らない
+2027-01-01 08:28,worker,2027-01-04,skip,東証の休業日
