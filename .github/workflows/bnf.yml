@@ -69,8 +69,11 @@ jobs:
           key: backtest-long-v1-2026-12-17
           fail-on-cache-miss: true
       - name: The rule in other years
-        if: contains(steps.step.outputs.steps, 'rule')
+        if: contains(steps.step.outputs.steps, 'rule') && steps.step.outputs.steps != 'rule-up'
         run: python -m bnf.backtest bt/bnf.npz bt/late.npz bt/long.npz out
+      - name: Only the nights of a rising market, against the TOPIX ETF
+        if: steps.step.outputs.steps == 'rule-up'
+        run: python -m bnf.up bt/bnf.npz bt/late.npz bt/long.npz out
       - name: Restore the recent bars (daily since 2026-08, five minutes since 2026-11)
         id: recent
         if: contains(steps.step.outputs.steps, 'recent') || startsWith(steps.step.outputs.steps, 'rehearsal')
@@ -101,7 +104,7 @@ jobs:
             "rehearsal build") python -m bnf.rehearsal build bt/recent.npz bt/five.npz bt/index5.npz out ;;
           esac
       - name: Study
-        if: steps.step.outputs.steps != 'rule' && steps.step.outputs.steps != 'recent' && !startsWith(steps.step.outputs.steps, 'rehearsal')
+        if: steps.step.outputs.steps != 'rule' && steps.step.outputs.steps != 'rule-up' && steps.step.outputs.steps != 'recent' && !startsWith(steps.step.outputs.steps, 'rehearsal')
         run: python -m bnf.study "$(head -1 bnf/STEP)" bt/bnf.npz out
       - name: Save (to the branch on the second line of STEP)
         run: |

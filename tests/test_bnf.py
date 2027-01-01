@@ -328,3 +328,34 @@ def test_rehearsal_score_by_hand():
     assert r["ai_open"] == pytest.approx(0.005) and r["A_edge"] == pytest.approx(0.003) and r["ai_vs_mach"] == 0
     assert r["B_total"] == pytest.approx(0.5 * (0.005 - 0.001)) and r["topix_total"] == pytest.approx(110 * 1.01 / 100 - 1)
     assert not r["B"]
+
+
+def test_regime_lines():
+    from bnf import up
+
+    ix = pd.bdate_range("2020-01-01", periods=420)
+    c = pd.Series(np.linspace(100, 160, 420), index=ix)
+    c.iloc[300:303] = c.iloc[299] * np.array([0.93, 0.86, 0.80])                         # 急落
+    c.iloc[303:330] = c.iloc[302] * np.linspace(1.01, 1.12, 27)                          # 戻りの途中（高値からは遠い）
+    x = pd.DataFrame({"Open": c, "High": c * 1.002, "Low": c * 0.998, "Close": c})
+    r = up.regime(x)
+    assert (r.iloc[100:300] == "上げ").all() and (r.iloc[:59] == "").all()
+    assert r.iloc[302] == "急落" and r.iloc[325] == "ふつう"
+    cut_ = up.regime(x.iloc[:303])
+    assert cut_.equals(r.iloc[:303])                                                     # その日より先の足を見ていない
+
+
+def test_up_nights_against_the_index():
+    from bnf import up
+
+    ix = pd.bdate_range("2020-01-01", periods=6)
+    n = {10: pd.DataFrame({"gross": .01, "held": 1.0, "all": .004}, index=ix)}
+    e = pd.DataFrame({"on": .002, "day": .003}, index=ix)
+    reg = pd.Series(["上げ", "ふつう", "上げ", "上げ", "下げ", "急落"], index=ix)
+    s = up.compare(n, reg, e, ("2020-01-01", "2020-12-31"), "x").set_index("費用")
+    later = 1.003 / 1.002
+    assert s.loc[0.0, "晩"] == 3
+    assert np.isclose(s.loc[0.0, "入れ替え 年"], ((1.01 * later) ** 3 * 1.003 ** 3) ** (245 / 6) - 1)
+    assert np.isclose(s.loc[0.001, "ほかは現金 年"], (1.009 ** 3) ** (245 / 6) - 1)
+    assert np.isclose(s.loc[0.0, "TOPIX 年"], 1.003 ** 245 - 1)
+    assert up.tick(pd.Series([2999.0, 4000.0, 9000.0])).tolist() == [1, 5, 10]
