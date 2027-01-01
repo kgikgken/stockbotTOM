@@ -2,6 +2,7 @@
 
     python -m bnf.prices PX.npz [前に途中まで取れた PX.npz]             … 1999-10〜2009-06
     python -m bnf.prices late LATE.npz                                … 2008-06〜2026-01（勝てるかの確かめ用。2026-02〜07 は取らない）
+    python -m bnf.prices recent DAILY.npz FIVE.npz                    … 2026-08〜今日の日足と、直近59日の5分足（売買代金の多い銘柄だけ）
 
 株価は yfinance だけ。今の銘柄リストと、本人が持っていて今は上場していない銘柄（EXTRA。Yahoo に残っていれば使う）。
 Yahoo の株価と出来高は今までの分割・併合で割り直してあるので、当時の値段に戻せるように、分割の比率も全部取る。
@@ -21,6 +22,7 @@ from stockbot.data import _one, load_universe
 
 FETCH = ("1999-10-01", "2009-06-30")
 LATE = ("2008-06-01", "2026-01-31")
+RECENT = "2026-08-01"                            # 2026-02〜07 は取っておく期間なので、その後から
 # 本人の持ち越し一覧にあって、今の銘柄リストに無いもの
 EXTRA = ("1756", "1757", "1805", "1819", "1821", "1890", "2377", "2399", "3715", "3725", "3736", "3738", "4281", "4753", "4823",
          "6790", "8404", "8545", "8890", "8902", "8921", "8922", "9448", "2732", "4282", "5103", "5405", "5407", "5476", "5479",
@@ -122,7 +124,8 @@ def download(path: str, old: str = "", log=print, span: tuple = FETCH, extra: tu
 
     left = _all([t for t in tickers if t not in frames], log, bars, "日足", start=span[0], end=span[1], interval="1d")
     got = [t for t in tickers if t in frames]
-    left2 = _all(got, log, later, "分割", size=80, start=span[1], interval="1mo")     # このあと今日までの分割・併合（月ごとの表で足りる）
+    past = pd.Timestamp(span[1]) < pd.Timestamp.now() - pd.Timedelta(days=7)
+    left2 = _all(got, log, later, "分割", size=80, start=span[1], interval="1mo") if past else []   # このあと今日までの分割・併合（月ごとの表で足りる）
     log(f"bnf: 最後まで断られた銘柄 日足 {len(left)}・分割 {len(left2)}: {' '.join((left + left2)[:30])}")
     idx = pd.DatetimeIndex(sorted(set().union(*[set(pd.DatetimeIndex(f.index).normalize()) for f in frames.values()])))
 
@@ -161,8 +164,43 @@ def download(path: str, old: str = "", log=print, span: tuple = FETCH, extra: tu
     log(f"bnf: 今は上場していないのに取れた銘柄 {len(extra)}: {' '.join(extra)}")
 
 
+def five(path: str, tickers: list, log=print, days: int = 59) -> None:
+    """5分足。Yahoo は直近60日分しか出さないので、取れるうちに取って Actions のキャッシュに残す。"""
+    today = pd.Timestamp.now(tz="Asia/Tokyo").normalize().tz_localize(None)
+    got: dict = {}
+
+    def take(raw, t):
+        df = _one(raw, t)
+        if df is not None and len(df) > 50:
+            f = df.droplevel(1, axis=1)[list(FIELDS)]
+            ix = pd.DatetimeIndex(f.index)
+            f.index = (ix.tz_convert("Asia/Tokyo") if ix.tz is not None else ix.tz_localize("UTC").tz_convert("Asia/Tokyo")).tz_localize(None)
+            got[t] = f[~f.index.duplicated(keep="last")]
+
+    left = _all(tickers, log, take, "5分足", size=40, interval="5m", start=str((today - pd.Timedelta(days=days)).date()),
+                end=str((today + pd.Timedelta(days=1)).date()))
+    names = [t for t in tickers if t in got]
+    idx = pd.DatetimeIndex(sorted(set().union(*[set(f.index) for f in got.values()])))
+    arr = {k: np.stack([got[t][k].reindex(idx).to_numpy(dtype=np.float32) for t in names], axis=1) for k in FIELDS}
+    np.savez_compressed(path, times=idx.values.astype("datetime64[m]").astype("int64"), tickers=np.array(names), **{k[0]: v for k, v in arr.items()})
+    d = pd.Series(idx.normalize())
+    log(f"bnf: 5分足 {len(names)}/{len(tickers)} 銘柄・{d.nunique()} 日（{d.min().date()}〜{d.max().date()}）・1日 {len(idx) / d.nunique():.0f} 本、断られた {len(left)}")
+
+
+def recent(daily: str, path5: str, log=print) -> None:
+    end = str((pd.Timestamp.now(tz="Asia/Tokyo") + pd.Timedelta(days=1)).date())
+    download(daily, log=log, span=(RECENT, end), extra=())
+    with np.load(daily) as z:
+        idx, t = pd.DatetimeIndex(z["dates"].astype("datetime64[D]")), [str(x) for x in z["tickers"]]
+        tov = pd.DataFrame(z["C"] * z["V"], index=idx, columns=t)
+    liquid = (tov.rolling(20, min_periods=10).mean()["2026-10-30":] >= 2e8).any()
+    five(path5, [x for x in t if liquid[x]], log)
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "late":
+    if sys.argv[1] == "recent":
+        recent(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == "late":
         download(sys.argv[2], span=LATE, extra=())
     else:
         download(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "")
