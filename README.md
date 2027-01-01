@@ -9,3 +9,4 @@
 右肩上がりの足切りとフィボナッチ23.6%（docs/trend_fib_plan_2026-12-22.md）: tq_*・fib_*（2018-01-04〜2025-12-25、aa607429aba63eb18e4d9d6514a68cb7b83d5376）
 組み直した Core・Watch とフィボナッチ（docs/rebuild_plan_2026-12-23.md）: rebuild_*（2018-01-04〜2025-12-25、3b51dd3a30ebe25b0a2194c29af5602ae73da0d5）
 組み直した新天地流（docs/rebuild_plan_2026-12-23.md）: rebuild_sh_*・sh_picks_long（2018-01-04〜2025-12-25、3営業日おき、3b51dd3a30ebe25b0a2194c29af5602ae73da0d5）
+2つの案の確かめ（docs/verify_plan_2027-01-01.md）: verify_*.csv（22265e92b4de2e555f9f37aebbc5895eb9aef40f）
