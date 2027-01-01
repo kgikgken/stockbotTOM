@@ -80,6 +80,7 @@
 | `stockbot/backtest_sh.py` | 新天地流の過去の答え合わせ（`.github/workflows/backtest_sh.yml`） |
 | `stockbot/backtest_big.py`・`backtest_events.py`・`backtest_check.py` | 確かめの4回目（`.github/workflows/verify_two.yml`）。始める日を20通り全部試す数え方と、TOPIX の分配金の直しもここ |
 | `shintenchi/` | 新天地流（3通目）。`docs/shintenchi.md` |
+| `bnf/` | B・N・F の判断を写す（**本番の日報では使っていない**）。指示文 `prompt.md`、本人の記録 `records/`、場面を作る `scene.py`、テスト `quiz.py`、当時の株価との突き合わせ `study.py`・`rule.py`、ほかの年への当てはめ `backtest.py`。`docs/bnf_2027-01-01.md` |
 | `data/universe_jpx.csv` | 銘柄リスト（JPX から7日ごとに自動更新） |
 | `data/reference/earnings_schedule.csv` | 決算発表予定日（毎回更新。直近1〜2か月分） |
 | `data/reference/tse_holidays.csv` | 東証の休業日（2030年まで） |
@@ -123,6 +124,8 @@
 - 確かめの4回目（割安で強い大型株を月1回〔2009〜2017〕・自社株買いと増配の発表のあと）:
   `... /workflows/verify_two.yml/dispatches -f ref=main`。ルールは `docs/verify_plan_2027-01-01.md`。結果は `backtest-results` の
   `verify_*.csv`。発表の一覧（TDnet の非公式 WEB-API）は Actions のキャッシュだけに置き、リポジトリには入れない。
+- B・N・F の突き合わせと当てはめ: `... /workflows/bnf.yml/dispatches -f ref=main`（`bnf/STEP` の1行目の段を動かし、2行目のブランチに結果を置く。
+  段は check・export・crash・quiz・rule・diag）。決めごとは `docs/bnf_plan_2027-01-01.md`。結果は `backtest-results` の `bnf_*`。
 - テスト: `pip install -r requirements.txt -c constraints.txt pytest==9.2.0 && python -m pytest tests -q`
 - 文面や判定を意図して変えたら、スナップショットを作り直す（差を確かめてから）:
   `UPDATE_SNAPSHOT=1 python -m pytest tests/test_snapshot.py`
@@ -173,6 +176,11 @@
   TOPIX +0.27%・+0.40%・+0.82%）。Core は勝率 33% で、勝ち +6.8%・負け −2.6%。
 - **割安で強い大型株（月1回）も、自社株買い・増配の発表のあとも、合格なし**（`docs/verify_2027-01-01.md`）。前者は、まだ使って
   いなかった 2009〜2017 年で TOPIX に年3%ほど負けた。後者は発表のあと最初の取引日に2%ほど上がって、その後は1か月横ばい。
+- **B・N・F の型は「もう上がっている株を引けで買い、翌朝の寄りで売る」**（本人の持ち越し一覧5日分と当時の日足の突き合わせ。
+  `docs/bnf_2027-01-01.md`）。6つの条件で本人の銘柄の8割を言い当てられるが、**骨組みだけの機械は 2009-07〜2025-12 で不合格**（往復0.1%の費用で
+  年 −1.1%、TOPIX +10.5%。条件に合う株の一晩の平均は、市場の株ぜんぶと同じ）。
+- **Yahoo の出来高は、分割・併合の割り直しの桁が違う銘柄がある**（りそな・みずほ・JT・NTT など。2009年1月の株券電子化の前に多い）。売買代金を使う
+  古い期間の計算では `bnf/features.py` の `fix_volume` を通す。Yahoo は続けて取ると断ることがある（`bnf/prices.py` は休みながら取り直す）。
 - **月1回の入れ替えは、始める日が何日かずれるだけで数字が大きく動く**（いちばん良い始め方と悪い始め方で、年3〜8%違う）。1通りの
   始め方の数字を信じず、始める日を20通り全部試した平均で見る（`stockbot/backtest_check.py`）。2018〜2025 年の「大型株・52週高値の
   近く」が良く見えていたのは、始める日の運だった。
