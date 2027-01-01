@@ -78,10 +78,14 @@ def diag(path: str, log=print) -> None:
     y = tov.groupby(tov.index.year).median()
     jump = (np.log10(y).diff().abs() > 1.3).any()
     big = (y > 1.5e11).any()
-    bad = [t for t in T if (jump[t] or big[t]) and t in sp]
+    held = {f"{c}.T" for c in records.holds()["code"].dropna()}
+    fixed = compute(load(path, log))["tov"]
+    fy = fixed.groupby(fixed.index.year).median()
+    bad = [t for t in T if big[t] or (fy[t] > 1.5e11).any() or (t in held and ((fy[t].loc[2004:2005] < 2e7).any()))]
     log(f"diag: 売買代金の桁がおかしいかもしれない銘柄 {len(bad)}")
-    for t in bad[:70]:
-        yy = " ".join(f"{k}:{v:.1e}" for k, v in y[t].dropna().items())
+    for t in bad[:90]:
+        yy = " ".join(f"{k}:{v:.1e}/{fy[t][k]:.1e}" for k, v in y[t].dropna().items())
+        sp.setdefault(t, [])
         log(f"diag: {t} 分割 {sp[t]} 最大公約数(最後の250日) {_gcd(V[t].iloc[-250:].to_numpy())} 終値 {C[t].iloc[-1]:.1f} 年ごとの売買代金 {yy}")
 
 
