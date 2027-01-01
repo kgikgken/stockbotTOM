@@ -53,7 +53,7 @@ jobs:
           python -m bnf.prices bt/bnf.npz bt/old.npz
       - name: Restore the daily bars (2008-2026)
         id: late
-        if: contains(steps.step.outputs.steps, 'rule')
+        if: contains(steps.step.outputs.steps, 'rule') || steps.step.outputs.steps == 'regime'
         uses: actions/cache@v6
         with:
           path: bt/late.npz
