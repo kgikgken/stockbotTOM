@@ -1,0 +1,98 @@
+name: stockbot-bnf
+
+# B・N・F の判断を写すための突き合わせ（docs/bnf_2027-01-01.md）。LINE には送らない。
+# 2000〜2009年の日足はキャッシュに残す。STEP に書いたものだけを動かす。
+on:
+  workflow_dispatch:
+  push:
+    branches: ["bnf-2027-01-01"]
+    paths: ["bnf/STEP"]
+
+concurrency:
+  group: stockbot-bnf
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+          mkdir -p bt out
+      - id: step
+        run: echo "steps=$(head -1 bnf/STEP)" >> "$GITHUB_OUTPUT"
+      - name: Restore the daily bars (1999-2009)
+        id: px
+        uses: actions/cache@v6
+        with:
+          path: bt/bnf.npz
+          key: bnf-prices-v2
+      - name: Restore what was already downloaded
+        if: steps.px.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: bt/bnf.npz
+          key: bnf-prices-v1
+      - name: Download the daily bars (1999-2009)
+        if: steps.px.outputs.cache-hit != 'true'
+        run: |
+          if [ -f bt/bnf.npz ]; then mv bt/bnf.npz bt/old.npz; fi
+          python -m bnf.prices bt/bnf.npz bt/old.npz
+      - name: Restore the daily bars (2008-2026)
+        id: late
+        if: contains(steps.step.outputs.steps, 'rule')
+        uses: actions/cache@v6
+        with:
+          path: bt/late.npz
+          key: bnf-prices-late-v1
+      - name: Download the daily bars (2008-2026)
+        if: contains(steps.step.outputs.steps, 'rule') && steps.late.outputs.cache-hit != 'true'
+        run: python -m bnf.prices late bt/late.npz
+      - name: Restore the long TOPIX bars
+        if: contains(steps.step.outputs.steps, 'rule')
+        uses: actions/cache/restore@v6
+        with:
+          path: bt/long.npz
+          key: backtest-long-v1-2026-12-17
+          fail-on-cache-miss: true
+      - name: The rule in other years
+        if: contains(steps.step.outputs.steps, 'rule')
+        run: python -m bnf.backtest bt/bnf.npz bt/late.npz bt/long.npz out
+      - name: Study
+        if: steps.step.outputs.steps != 'rule'
+        run: python -m bnf.study "$(head -1 bnf/STEP)" bt/bnf.npz out
+      - name: Save (to the branch on the second line of STEP)
+        run: |
+          if [ -z "$(ls out)" ]; then echo "保存するものは無い"; exit 0; fi
+          BRANCH="$(sed -n 2p bnf/STEP)"
+          test -n "$BRANCH"
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          cp -r out /tmp/out
+          if git fetch -q origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"; then
+            git checkout -q -B "$BRANCH" "origin/$BRANCH"
+          else
+            git checkout -q --orphan "$BRANCH"
+            git rm -rfq .
+          fi
+          cp /tmp/out/* .
+          (cd /tmp/out && ls) | xargs git add
+          if [ "$BRANCH" = "backtest-results" ] && ! grep -q "B・N・F の判断を写す" README.md; then
+            printf "B・N・F の判断を写す（docs/bnf_2027-01-01.md）: bnf_*.csv・bnf_test_*\n" >> README.md
+            git add README.md
+          fi
+          git diff --cached --quiet && exit 0
+          git commit -q -m "bnf: study (${{ github.sha }})"
+          git push -q origin "HEAD:$BRANCH"
