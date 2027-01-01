@@ -1,7 +1,7 @@
 """本人の記録と当時の日足の突き合わせ（GitHub Actions の中で動かす。.github/workflows/bnf.yml）。
 
     python -m bnf.study check  PX.npz OUTDIR   … どの銘柄・どの日の足が取れたか、当時の値段に戻せているか
-    python -m bnf.study export PX.npz OUTDIR   … 調べる日の「形」だけを書き出す（株価そのものは書き出さない）
+    python -m bnf.study export PX.npz OUTDIR   … 調べる日の「形」（割合に直した数字）だけを書き出す。株価そのものは書き出さない
 """
 from __future__ import annotations
 
@@ -16,7 +16,13 @@ from stockbot.data import load_universe
 from . import records
 from .features import compute, load, market, sectors
 
-KEY_DAYS = ("2004-04-12", "2004-04-14", "2005-02-25", "2005-03-01", "2005-03-02")
+# 調べる期間: 本人が毎日の損益を書いていた2つの時期と、2007〜2008年の急落
+SPANS = (("2004-01-30", "2004-04-30"), ("2004-11-26", "2005-04-08"), ("2007-02-20", "2007-03-09"), ("2007-08-01", "2007-09-28"),
+         ("2007-10-10", "2007-11-22"), ("2008-01-10", "2008-01-31"), ("2008-09-25", "2008-11-14"))
+KEEP = ("ret1", "gap", "pos", "range", "dev25", "dev75", "boll", "slope25", "ret5", "ret20", "ret60", "hi20", "hi60", "hi250", "lo20",
+        "vr", "rsi", "px", "shares", "tov", "tov25", "on", "nx_high", "nx_close")
+LOG = ("px", "shares", "tov", "tov25", "vr")       # 桁の幅が大きいものは対数で持つ
+FLOOR = 1e7                                        # その日の売買代金（円）。これより少ない銘柄は書き出さない
 
 
 def check(b, f, out: Path, log=print) -> None:
@@ -52,12 +58,40 @@ def check(b, f, out: Path, log=print) -> None:
             log(f"check: {d} {t} 当時の終値 {f['px'].at[pd.Timestamp(d), t]:.0f}（本人の記録: {want}）")
 
 
+def export(b, f, out: Path, log=print) -> None:
+    """日付×銘柄×形 を 16 ビットの数で書き出す（手元で調べるため）。"""
+    idx = b.C.index
+    days = np.zeros(len(idx), dtype=bool)
+    for a, z in SPANS:
+        days |= (idx >= a) & (idx <= z)
+    held = {f"{c}.T" for c in records.holds()["code"].dropna()}
+    tov = f["tov"][days].to_numpy()
+    d_i, t_i = np.nonzero((tov >= FLOOR) | (np.isin(b.tickers, list(held))[None, :] & np.isfinite(tov)))
+    data, scale = {}, {}
+    for k in KEEP:
+        x = f[k][days].to_numpy()[d_i, t_i]
+        x = np.log10(np.where(x > 0, x, np.nan)) if k in LOG else x
+        m = 2000.0 if k in LOG else (100.0 if k in ("boll", "rsi") else 10000.0)
+        q = np.where(np.isfinite(x), np.clip(np.round(np.nan_to_num(x) * m), -32000, 32000), -32768)
+        data[k], scale[k] = q.astype(np.int16), m
+    sec = sectors(load_universe(), b.tickers)
+    dd = idx[days]
+    mk = pd.DataFrame([market(b, f, d) for d in dd], index=dd).round(5)
+    mk.index.name = "date"
+    mk.to_csv(out / "bnf_market.csv")
+    np.savez_compressed(out / "bnf_feat.npz", days=dd.values.astype("datetime64[D]").astype("int64"), tickers=np.array(b.tickers),
+                        sector=np.array([sec[t] for t in b.tickers]), d=d_i.astype(np.int16), t=t_i.astype(np.int16),
+                        names=np.array(KEEP), scale=np.array([scale[k] for k in KEEP]), log=np.array([k in LOG for k in KEEP]),
+                        **{f"x_{k}": v for k, v in data.items()})
+    log(f"export: {len(dd)} 日・{len(d_i)} 行・{(out / 'bnf_feat.npz').stat().st_size / 1e6:.1f} MB")
+
+
 def main(argv: list[str]) -> int:
     step, px, out = argv[0], argv[1], Path(argv[2])
     out.mkdir(parents=True, exist_ok=True)
     b = load(px)
     f = compute(b)
-    {"check": check}[step](b, f, out)
+    {"check": check, "export": export}[step](b, f, out)
     return 0
 
 
