@@ -112,3 +112,50 @@ def test_only_the_refused_are_fetched_again(monkeypatch):
     got = []
     assert prices._all(list("abcd"), lambda m: None, lambda raw, t: got.append(t), "x", size=2) == []
     assert sorted(got) == list("abcd") and calls == [["a", "b"], ["c", "d"], ["a"]]
+
+
+def test_rule_matches_the_plan():
+    from bnf import rule
+
+    u = pd.DataFrame({"ret1": [0.03, 0.03, 0.0], "vr": [2.0, 1.0, 1.0], "tov": [2e9, 2e9, 2e8], "pos": [0.9, np.nan, 0.1],
+                      "dev25": [0.1, 0.1, -0.1], "hi60": [-0.01, np.nan, -0.3], "hi20": [-0.01, -0.02, -0.2]})
+    assert rule.conditions(u).sum(axis=1).tolist() == [6, 4, 0]
+    # アセット・マネジャーズ 2004-04-12: 71.2万円 → 81.2万円（値幅10万円のストップ高）、熊谷組は +50円だがストップ高ではない
+    c, h, p = pd.Series([812000.0, 370.0]), pd.Series([812000.0, 398.0]), pd.Series([712000.0, 320.0])
+    assert rule.limit_up(c, h, p).tolist() == [True, False]
+
+
+def test_nightly_money():
+    """30に足りない日は、残りを現金として数える。費用は持った分だけ。"""
+    from bnf import backtest as B
+
+    d = pd.Timestamp("2010-01-05")
+    rows = [(d, d, f"{i}.T", i, 5, 0.03, 0.0, 0, 0, 0) for i in range(1, 16)] + [(d, d, "ALL", 0, 900, 0.001, 0.0, 0, 0, 0)]
+    p = pd.DataFrame(rows, columns=["date", "next", "ticker", "rank", "k", "on", "nc", "ret1", "dev25", "vr"])
+    n = B.nightly(p)
+    assert n.at[d, "held"] == pytest.approx(0.5) and n.at[d, "gross"] == pytest.approx(0.015)
+    s = B.summarize(n, pd.Series(True, index=[d]), None, ("2010-01-01", "2010-12-31"), "x", 0.001)
+    assert s["per_night"] == pytest.approx(0.029) and s["worst"] == pytest.approx(0.0145)
+
+
+def test_picks_use_only_the_close(monkeypatch):
+    """選ぶのに翌日の足は使わない。成績は次の寄り。"""
+    from bnf import backtest as B
+
+    b = _bars(k=12)
+    b.V.iloc[200] *= 3
+    b.C.iloc[200] = b.C.iloc[199] * 1.05
+    b.H.iloc[200] = b.C.iloc[200] * 1.01
+    b.L.iloc[200] = b.C.iloc[199] * 0.99
+    sec = pd.Series("鉄鋼", index=b.tickers)
+    d = b.C.index[200]
+    span = (str(d.date()), str(d.date()))
+    monkeypatch.setattr(B, "TOV25", 0.0)
+    a = B.picks(b, compute(b), sec, span)
+    assert (a["ticker"] != "ALL").sum() > 0
+    for x in (b.O, b.H, b.L, b.C, b.V):
+        x.iloc[201:] *= 1.1
+    z = B.picks(b, compute(b), sec, span)
+    assert a["ticker"].tolist() == z["ticker"].tolist()
+    t = a["ticker"].iloc[0]
+    assert z["on"].iloc[0] == pytest.approx(b.O[t].iloc[201] / b.C[t].iloc[200] - 1)

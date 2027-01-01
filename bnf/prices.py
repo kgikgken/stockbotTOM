@@ -1,6 +1,7 @@
 """本人が売買していたころ（2000〜2009年）の日足を取る。GitHub Actions の中で動かす（.github/workflows/bnf.yml）。
 
-    python -m bnf.prices PX.npz [前に途中まで取れた PX.npz]
+    python -m bnf.prices PX.npz [前に途中まで取れた PX.npz]             … 1999-10〜2009-06
+    python -m bnf.prices late LATE.npz                                … 2008-06〜2026-01（勝てるかの確かめ用。2026-02〜07 は取らない）
 
 株価は yfinance だけ。今の銘柄リストと、本人が持っていて今は上場していない銘柄（EXTRA。Yahoo に残っていれば使う）。
 Yahoo の株価と出来高は今までの分割・併合で割り直してあるので、当時の値段に戻せるように、分割の比率も全部取る。
@@ -19,6 +20,7 @@ import pandas as pd
 from stockbot.data import _one, load_universe
 
 FETCH = ("1999-10-01", "2009-06-30")
+LATE = ("2008-06-01", "2026-01-31")
 # 本人の持ち越し一覧にあって、今の銘柄リストに無いもの
 EXTRA = ("1756", "1757", "1805", "1819", "1821", "1890", "2377", "2399", "3715", "3725", "3736", "3738", "4281", "4753", "4823",
          "6790", "8404", "8545", "8890", "8902", "8921", "8922", "9448", "2732", "4282", "5103", "5405", "5407", "5476", "5479",
@@ -101,9 +103,9 @@ def resume(path: str) -> tuple[dict, list]:
     return frames, splits
 
 
-def download(path: str, old: str = "", log=print) -> None:
+def download(path: str, old: str = "", log=print, span: tuple = FETCH, extra: tuple = EXTRA) -> None:
     uni = load_universe()["ticker"].astype(str).tolist()
-    tickers = uni + [f"{c}.T" for c in EXTRA if f"{c}.T" not in set(uni)]
+    tickers = uni + [f"{c}.T" for c in extra if f"{c}.T" not in set(uni)]
     frames, splits = resume(old)
     log(f"bnf: 前に取れた分 {len(frames)} 銘柄・分割 {len(splits)} 件")
     checked: set = set()
@@ -118,9 +120,9 @@ def download(path: str, old: str = "", log=print) -> None:
         checked.add(t)
         _splits(raw, t, splits)
 
-    left = _all([t for t in tickers if t not in frames], log, bars, "日足", start=FETCH[0], end=FETCH[1], interval="1d")
+    left = _all([t for t in tickers if t not in frames], log, bars, "日足", start=span[0], end=span[1], interval="1d")
     got = [t for t in tickers if t in frames]
-    left2 = _all(got, log, later, "分割", size=80, start=FETCH[1], interval="1mo")     # このあと今日までの分割・併合（月ごとの表で足りる）
+    left2 = _all(got, log, later, "分割", size=80, start=span[1], interval="1mo")     # このあと今日までの分割・併合（月ごとの表で足りる）
     log(f"bnf: 最後まで断られた銘柄 日足 {len(left)}・分割 {len(left2)}: {' '.join((left + left2)[:30])}")
     idx = pd.DatetimeIndex(sorted(set().union(*[set(pd.DatetimeIndex(f.index).normalize()) for f in frames.values()])))
 
@@ -139,7 +141,7 @@ def download(path: str, old: str = "", log=print) -> None:
         if df is not None:
             ix[t] = df.droplevel(1, axis=1).reindex(columns=list(FIELDS))
 
-    _all(INDEX, log, index, "指数", start=FETCH[0], end=FETCH[1], interval="1d")
+    _all(INDEX, log, index, "指数", start=span[0], end=span[1], interval="1d")
     days = pd.DatetimeIndex(sorted(set().union(*[set(pd.DatetimeIndex(f.index).normalize()) for f in ix.values()])))
     xi = np.full((len(days), len(INDEX), 5), np.nan)
     for j, t in enumerate(INDEX):
@@ -160,4 +162,7 @@ def download(path: str, old: str = "", log=print) -> None:
 
 
 if __name__ == "__main__":
-    download(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "")
+    if sys.argv[1] == "late":
+        download(sys.argv[2], span=LATE, extra=())
+    else:
+        download(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "")
