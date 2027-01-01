@@ -120,6 +120,8 @@ def compute(b: Bars) -> dict[str, pd.DataFrame]:
         "on": O.shift(-1) / C - 1,                                        # ここから下は翌日の結果（選ぶのには使わない）
         "nx_high": H.shift(-1) / C - 1, "nx_close": C.shift(-1) / C - 1,
     }
+    usual = f["tov"].rolling(MA, min_periods=10).median()
+    f["tov"] = f["tov"].mask((f["tov"] > 1e11) & (f["tov"] > 30 * usual))          # その日だけ桁の違う売買代金（データの誤り）
     f["tov25"] = f["tov"].rolling(MA, min_periods=10).mean()
     return f
 
