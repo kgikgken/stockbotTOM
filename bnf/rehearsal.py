@@ -292,6 +292,47 @@ def build(daily: str, five: str, index: str, out: Path, log=print) -> None:
     log(f"rehearsal: 成績が空の候補 {int(key['r_open'].isna().sum())}・±30%を超える候補 {int((key['r_open'].abs() > 0.3).sum())}（値は見ない）")
 
 
+def _t(x: pd.Series) -> float:
+    x = x.dropna()
+    return float(x.mean() / (x.std(ddof=1) / np.sqrt(len(x)))) if len(x) > 2 and x.std(ddof=1) > 0 else np.nan
+
+
+def score(key: pd.DataFrame, nights: pd.DataFrame, reply: dict, cost: float = 0.001) -> tuple[pd.DataFrame, dict]:
+    """1晩ごとの成績と、決めておいた線とのくらべ。reply は {"Q01": {"regime", "hold", "picks"}, …}。"""
+    k = key.set_index(["q", "n"])
+    rows = []
+    for _, x in nights.sort_values("day").iterrows():
+        a = reply.get(x["q"], {})
+        seen: list = []
+        for n in [str(v).zfill(2) for v in a.get("picks", [])]:
+            if n not in seen and (x["q"], n) in k.index:
+                seen.append(n)
+        g = k.loc[[(x["q"], n) for n in seen[:PICKS]]]
+        m = key[(key["q"] == x["q"]) & (key["machine"] == 1)]
+        rows.append({"day": x["day"], "q": x["q"], "ai": x["ai"], "regime": a.get("regime", ""), "hold": float(np.clip(float(a.get("hold", 0)), 0, 90)) / 100,
+                     "n": len(g), "same": len(set(g["ticker"]) & set(m["ticker"])),
+                     "ai_open": g["r_open"].mean(), "ai10_open": g["r_open"].head(10).mean(), "ai_0915": g["r_0915"].mean(), "ai_close": g["r_close"].mean(),
+                     "mach_open": m["r_open"].mean(), "mach_close": m["r_close"].mean(), "cand_open": x["cand_open"], "mkt_open": x["mkt_open"],
+                     "mkt_0915": x["mkt_0915"], "mkt_close": x["mkt_close"], "topix_open": x["topix_open"], "topix_1500": x["topix_1500"]})
+    d = pd.DataFrame(rows)
+    d["edge"], d["port"] = d["ai_open"] - d["mkt_open"], d["hold"] * (d["ai_open"] - cost)
+    topix = d["topix_1500"].iloc[-1] * (1 + d["topix_open"].iloc[-1]) / d["topix_1500"].iloc[0] - 1
+    total = float((1 + d["port"]).prod() - 1)
+    r = {"nights": len(d), "bad_answers": int((d["n"] < np.minimum(PICKS, d["q"].map(key.groupby("q").size()))).sum()),
+         "A_edge": float(d["edge"].mean()), "A_t": _t(d["edge"]), "A_win": float((d["edge"] > 0).mean()),
+         "ai_open": float(d["ai_open"].mean()), "mkt_open": float(d["mkt_open"].mean()), "mach_open": float(d["mach_open"].mean()),
+         "cand_open": float(d["cand_open"].mean()), "ai_vs_mach": float((d["ai_open"] - d["mach_open"]).mean()), "ai_vs_mach_t": _t(d["ai_open"] - d["mach_open"]),
+         "mach_vs_mkt": float((d["mach_open"] - d["mkt_open"]).mean()), "mach_vs_mkt_t": _t(d["mach_open"] - d["mkt_open"]),
+         "ai10_vs_mkt": float((d["ai10_open"] - d["mkt_open"]).mean()), "ai10_vs_mkt_t": _t(d["ai10_open"] - d["mkt_open"]),
+         "ai_0915_vs_mkt": float((d["ai_0915"] - d["mkt_0915"]).mean()), "ai_close": float(d["ai_close"].mean()), "mkt_close": float(d["mkt_close"].mean()),
+         "ai_close_vs_mkt_t": _t(d["ai_close"] - d["mkt_close"]),
+         "B_total": total, "topix_total": float(topix), "full_total": float((1 + 0.9 * (d["ai_open"] - cost)).prod() - 1),
+         "mkt_total": float((1 + 0.9 * (d["mkt_open"] - cost)).prod() - 1), "hold_mean": float(d["hold"].mean())}
+    r["A"] = bool(r["A_edge"] >= 0.001 and r["A_t"] >= 2.0)
+    r["B"] = bool(total > topix and total > 0)
+    return d, r
+
+
 def main(argv: list[str]) -> int:
     pd.set_option("display.width", 220, "display.max_columns", 30)
     if argv[0] == "index":

@@ -313,3 +313,18 @@ def test_rehearsal_adds_big_names_only_on_falling_days():
     top = u["tov"].sort_values(ascending=False).index[:R.BIG]
     assert set(top) <= set(c.index) and (c["ret1"] < 0).sum() >= 20
     assert len(R.machine(c)) == R.PICKS
+
+
+def test_rehearsal_score_by_hand():
+    from bnf import rehearsal as R
+
+    key = pd.DataFrame([(q, f"{i:02d}", f"{q}{i}.T", int(i <= 20), 0.01 if i <= 10 else 0.0, 0.0, 0.0) for q in ("Q01", "Q02") for i in range(1, 31)],
+                       columns=["q", "n", "ticker", "machine", "r_open", "r_0915", "r_close"])
+    nights = pd.DataFrame({"day": ["2026-11-05", "2026-11-04"], "q": ["Q01", "Q02"], "ai": 1, "cand_open": 0.0033, "mkt_open": [0.001, 0.003], "mkt_0915": 0.0,
+                           "mkt_close": 0.0, "topix_open": [0.01, 0.0], "topix_1500": [110.0, 100.0]})
+    picks = [f"{i:02d}" for i in range(1, 21)]
+    d, r = R.score(key, nights, {"Q01": {"regime": "上げ", "hold": 50, "picks": picks}, "Q02": {"regime": "下げ", "hold": 0, "picks": picks + ["01", "99"]}})
+    assert d["day"].tolist() == ["2026-11-04", "2026-11-05"] and d["n"].tolist() == [20, 20]
+    assert r["ai_open"] == pytest.approx(0.005) and r["A_edge"] == pytest.approx(0.003) and r["ai_vs_mach"] == 0
+    assert r["B_total"] == pytest.approx(0.5 * (0.005 - 0.001)) and r["topix_total"] == pytest.approx(110 * 1.01 / 100 - 1)
+    assert not r["B"]
