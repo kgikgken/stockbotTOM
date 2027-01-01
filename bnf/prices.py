@@ -1,12 +1,15 @@
 """本人が売買していたころ（2000〜2009年）の日足を取る。GitHub Actions の中で動かす（.github/workflows/bnf.yml）。
 
-    python -m bnf.prices PX.npz
+    python -m bnf.prices PX.npz [前に途中まで取れた PX.npz]
 
 株価は yfinance だけ。今の銘柄リストと、本人が持っていて今は上場していない銘柄（EXTRA。Yahoo に残っていれば使う）。
 Yahoo の株価と出来高は今までの分割・併合で割り直してあるので、当時の値段に戻せるように、分割の比率も全部取る。
 """
 from __future__ import annotations
 
+import logging
+import os
+import re
 import sys
 import time
 
@@ -26,15 +29,54 @@ INDEX = ("^N225", "^GSPC", "^IXIC", "^DJI", "^VIX", "JPY=X")
 FIELDS = ("Open", "High", "Low", "Close", "Volume")
 
 
+class _Caught(logging.Handler):
+    """yfinance が書き出すエラーから、取りすぎで断られた銘柄だけを拾う（上場前で足が無い銘柄と区別する）。"""
+
+    def __init__(self):
+        super().__init__()
+        self.limited: set = set()
+
+    def emit(self, record):
+        m = record.getMessage()
+        if any(k in m for k in ("RateLimit", "rate-limited", "locked", "imeout", "timed out", "Connection")):
+            self.limited |= set(re.findall(r"'([0-9A-Z^=]+(?:\.T|))'", m.split("]: ")[0]))
+
+
 def _fetch(part, log, **kw):
+    """(表, 取りすぎで断られた銘柄)。"""
     import yfinance as yf
 
+    caught = _Caught()
+    lg = logging.getLogger("yfinance")
+    lg.addHandler(caught)
     try:
-        raw = yf.download(part, auto_adjust=False, actions=True, progress=False, group_by="ticker", threads=4, **kw)
+        raw = yf.download(part, auto_adjust=False, actions=True, progress=False, group_by="ticker", threads=2, **kw)
     except Exception as e:
         log(f"bnf: 取得に失敗（{len(part)}銘柄）: {e!r}"[:200])
-        return None
-    return None if raw is None or raw.empty else raw
+        return None, set(part)
+    finally:
+        lg.removeHandler(caught)
+    return (None if raw is None or raw.empty else raw), caught.limited & set(part)
+
+
+def _all(tickers, log, take, label, size=40, rounds=12, pause=2.0, rest=120, **kw):
+    """全部の銘柄を、断られたら休みながら取る。断られていない銘柄（足が無い銘柄）は取り直さない。"""
+    todo = list(tickers)
+    for k in range(rounds):
+        again = []
+        for i in range(0, len(todo), size):
+            part = todo[i:i + size]
+            raw, limited = _fetch(part, log, **kw)
+            for t in part if raw is not None else []:
+                if t not in limited:
+                    take(raw, t)
+            again += [t for t in part if t in limited]
+            time.sleep(rest if limited else pause)          # 断られたら、少し長く休んでから次へ
+        log(f"bnf: {label} {k + 1}回目 {len(todo)} 銘柄のうち {len(again)} 銘柄が断られた")
+        if not again:
+            break
+        todo = again
+    return todo if again else []
 
 
 def _splits(raw, t, out):
@@ -44,29 +86,42 @@ def _splits(raw, t, out):
     out.extend((t, str(pd.Timestamp(d).date()), float(x)) for d, x in s[s > 0].items())
 
 
-def download(path: str, log=print) -> None:
+def resume(path: str) -> tuple[dict, list]:
+    """前に途中まで取れた分。"""
+    if not os.path.exists(path):
+        return {}, []
+    with np.load(path) as z:
+        d = {k: z[k] for k in z.files}
+    idx = pd.DatetimeIndex(d["dates"].astype("datetime64[D]"))
+    frames = {}
+    for j, t in enumerate(d["tickers"]):
+        f = pd.DataFrame({k: d[k[0]][:, j] for k in FIELDS}, index=idx).dropna(how="all")
+        frames[str(t)] = f
+    splits = [(str(a), str(b.astype("datetime64[D]")), float(c)) for a, b, c in zip(d["sp_ticker"], d["sp_date"], d["sp_ratio"])]
+    return frames, splits
+
+
+def download(path: str, old: str = "", log=print) -> None:
     uni = load_universe()["ticker"].astype(str).tolist()
     tickers = uni + [f"{c}.T" for c in EXTRA if f"{c}.T" not in set(uni)]
-    frames, splits = {}, []
-    for size in (100, 20):
-        missing = [t for t in tickers if t not in frames]
-        for i in range(0, len(missing), size):
-            part = missing[i:i + size]
-            raw = _fetch(part, log, start=FETCH[0], end=FETCH[1], interval="1d")
-            for t in part if raw is not None else []:
-                df = _one(raw, t)
-                if df is not None:
-                    frames[t] = df.droplevel(1, axis=1)[list(FIELDS)]
-                    _splits(raw, t, splits)
-            time.sleep(1.0)
-        log(f"bnf: 日足 {len(frames)}/{len(tickers)} 銘柄")
-    got = [t for t in tickers if t in frames]
-    for i in range(0, len(got), 100):                       # このあと今日までの分割・併合（月ごとの表で足りる）
-        part = got[i:i + 100]
-        raw = _fetch(part, log, start=FETCH[1], interval="1mo")
-        for t in part if raw is not None else []:
+    frames, splits = resume(old)
+    log(f"bnf: 前に取れた分 {len(frames)} 銘柄・分割 {len(splits)} 件")
+    checked: set = set()
+
+    def bars(raw, t):
+        df = _one(raw, t)
+        if df is not None:
+            frames[t] = df.droplevel(1, axis=1)[list(FIELDS)]
             _splits(raw, t, splits)
-        time.sleep(1.0)
+
+    def later(raw, t):
+        checked.add(t)
+        _splits(raw, t, splits)
+
+    left = _all([t for t in tickers if t not in frames], log, bars, "日足", start=FETCH[0], end=FETCH[1], interval="1d")
+    got = [t for t in tickers if t in frames]
+    left2 = _all(got, log, later, "分割", size=80, start=FETCH[1], interval="1mo")     # このあと今日までの分割・併合（月ごとの表で足りる）
+    log(f"bnf: 最後まで断られた銘柄 日足 {len(left)}・分割 {len(left2)}: {' '.join((left + left2)[:30])}")
     idx = pd.DatetimeIndex(sorted(set().union(*[set(pd.DatetimeIndex(f.index).normalize()) for f in frames.values()])))
 
     def stack(k, names, src):
@@ -78,11 +133,13 @@ def download(path: str, log=print) -> None:
         return pd.DataFrame(cols, index=idx).reindex(columns=names).to_numpy(dtype=np.float64)
 
     ix = {}
-    raw = _fetch(list(INDEX), log, start=FETCH[0], end=FETCH[1], interval="1d")
-    for t in INDEX:
+
+    def index(raw, t):
         df = _one(raw, t)
         if df is not None:
             ix[t] = df.droplevel(1, axis=1).reindex(columns=list(FIELDS))
+
+    _all(INDEX, log, index, "指数", start=FETCH[0], end=FETCH[1], interval="1d")
     days = pd.DatetimeIndex(sorted(set().union(*[set(pd.DatetimeIndex(f.index).normalize()) for f in ix.values()])))
     xi = np.full((len(days), len(INDEX), 5), np.nan)
     for j, t in enumerate(INDEX):
@@ -103,4 +160,4 @@ def download(path: str, log=print) -> None:
 
 
 if __name__ == "__main__":
-    download(sys.argv[1])
+    download(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "")

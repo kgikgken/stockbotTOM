@@ -21,7 +21,7 @@ env:
 jobs:
   study:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -36,10 +36,18 @@ jobs:
         uses: actions/cache@v6
         with:
           path: bt/bnf.npz
+          key: bnf-prices-v2
+      - name: Restore what was already downloaded
+        if: steps.px.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: bt/bnf.npz
           key: bnf-prices-v1
       - name: Download the daily bars (1999-2009)
         if: steps.px.outputs.cache-hit != 'true'
-        run: python -m bnf.prices bt/bnf.npz
+        run: |
+          if [ -f bt/bnf.npz ]; then mv bt/bnf.npz bt/old.npz; fi
+          python -m bnf.prices bt/bnf.npz bt/old.npz
       - name: Study
         run: python -m bnf.study "$(head -1 bnf/STEP)" bt/bnf.npz out
       - name: Save to the backtest-results branch
