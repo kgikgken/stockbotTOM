@@ -1,0 +1,21 @@
+name: stockbot-verify-explore
+
+# 適時開示の一覧がどこまで取れるかを見るだけ（成績は計算しない。LINE には送らない）。確かめが終わったら消す。
+on:
+  push:
+    branches: ["verify-two-ideas-2027-01-01"]
+    paths: ["scripts/explore_tdnet.py"]
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: python scripts/explore_tdnet.py
