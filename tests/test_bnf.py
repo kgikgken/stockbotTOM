@@ -297,3 +297,19 @@ def test_price_limits_of_today():
     from bnf import rehearsal as R
 
     assert R.width(np.array([99.0, 100.0, 699.0, 999.0, 1000.0, 4999.0, 12000.0])).tolist() == [30, 50, 100, 150, 300, 700, 3000]
+
+
+def test_rehearsal_adds_big_names_only_on_falling_days():
+    from bnf import rehearsal as R
+
+    n = 200
+    rng = np.random.default_rng(1)
+    u = pd.DataFrame({"sec": ["鉄鋼", "銀行業"] * (n // 2), "ret1": rng.uniform(0.001, 0.05, n), "pos": 0.8, "vr": 2.0, "dev25": 0.02, "hi60": -0.01, "hi20": -0.01,
+                      "px": 500.0, "tov": np.linspace(13e8, 900e8, n), "shares": rng.uniform(1e5, 1e7, n), "stop": False}, index=[f"{i}.T" for i in range(n)])
+    up = R.choose(u)
+    assert (up["ret1"] > 0).all() and len(up) <= 75
+    down = u.assign(ret1=np.where(np.arange(n) % 10 == 0, u["ret1"], -u["ret1"]))
+    c = R.choose(down)
+    top = u["tov"].sort_values(ascending=False).index[:R.BIG]
+    assert set(top) <= set(c.index) and (c["ret1"] < 0).sum() >= 20
+    assert len(R.machine(c)) == R.PICKS

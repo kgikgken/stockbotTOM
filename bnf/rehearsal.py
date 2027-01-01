@@ -23,7 +23,7 @@ FIRST, LAST = "2026-11-04", "2026-12-29"          # 場面を作る日（翌朝�
 IDX = ("^N225", "1306.T")
 PHI = 0.70                                        # 14:50 までの出来高・売買代金は、ふつう1日の約7割（全部の日で同じ数字を使う）
 LIQ, MAIN = 12e8, 40e8                            # 3億円・10億円を、いまの市場の大きさに合わせて4倍にしたもの
-TOP, PICKS, AGENTS, SEED = 25, 20, 4, 20270102
+TOP, BIG, PICKS, AGENTS, SEED = 25, 30, 20, 4, 20270102
 LIMITS = ((100, 30), (200, 50), (500, 80), (700, 100), (1000, 150), (1500, 300), (2000, 400), (3000, 500), (5000, 700), (7000, 1000),
           (10000, 1500), (15000, 3000), (20000, 4000), (30000, 5000), (50000, 7000), (70000, 10000), (100000, 15000), (150000, 30000),
           (200000, 40000), (300000, 50000), (500000, 70000))                  # いまの値幅制限（東証）
@@ -132,7 +132,9 @@ def snap(b: Bars, f5: Five, sec: pd.Series, d) -> pd.DataFrame:
             "vr": now["vol"] / PHI / V.iloc[i - 25:i].where(lambda x: x > 0).mean().to_numpy(),
             "tov": now["tov"] / PHI, "shares": now["vol"] / PHI / fac,
             "stop": last * fac >= (prev * fac + width(prev * fac)) * 0.9999}, index=t)
-    return u[np.isfinite(u["ret1"]) & (now["vol"] > 0)]
+    lim = width(prev * fac) * 1.01 + 1
+    odd = (np.abs(last - prev) * fac > lim) | (np.abs(o - prev) * fac > lim)              # 値幅制限を超える動き = 日足と5分足の割り直しの食い違い
+    return u[np.isfinite(u["ret1"]) & (now["vol"] > 0) & ~odd]
 
 
 def conditions(u: pd.DataFrame) -> pd.Series:
@@ -141,7 +143,10 @@ def conditions(u: pd.DataFrame) -> pd.Series:
 
 
 def choose(u: pd.DataFrame) -> pd.DataFrame:
-    """候補: 上がっている株の、値上がり率・出来高・売買代金のそれぞれ上位25。順位は、見込みの売買代金が12億円以上の株の中で数える。"""
+    """候補: 上がっている株の、値上がり率・出来高・売買代金のそれぞれ上位25。順位は、見込みの売買代金が12億円以上の株の中で数える。
+
+    上がっている株が3割に満たない日は、売買代金の上位30も（下がっていても）入れる。急落で買うのは大型株なので。
+    """
     x = u[u["tov"] >= LIQ].copy()
     x["sret"] = rule.sector_mean(x)
     x["k"], x["score"] = conditions(x), rule.score(x)
@@ -151,7 +156,9 @@ def choose(u: pd.DataFrame) -> pd.DataFrame:
     keep = set()
     for c in ("ret1", "shares", "tov"):
         keep |= set(y.sort_values(c, ascending=False).index[:TOP])
-    return y.loc[[t for t in y.index if t in keep]]
+    if (x["ret1"] > 0).mean() < 0.3:
+        keep |= set(x[~x["stop"]].sort_values("tov", ascending=False).index[:BIG])
+    return x.loc[[t for t in x.index if t in keep]]
 
 
 def machine(c: pd.DataFrame) -> list:
@@ -218,18 +225,19 @@ HEAD = """# 予行演習の場面（{n}問）
 - 「出来高」は、直近25日の平均の何倍になりそうか。「代金」は、1日の売買代金の見込み（億円）。
 - 「順位」は、値上がり率／出来高（株数）／売買代金の順位。「条件」は、手順3の6つの条件に合った数。
 - **いまの市場は当時の約4倍の大きさ**なので、手順3の「10億円」は40億円、「3億円」は12億円に読みかえてある（「条件」の数も、そうして数えた）。
-- 候補は、上がっている株のうち、3つのランキングの上位にいるもの。12億円未満の株と、ストップ高で買えない株は除いてある。
+- 候補は、上がっている株のうち、3つのランキングの上位にいるもの。上がっている株が3割に満たない日は、売買代金の上位30（下がっている株もふくむ）も入れてある。
+  12億円未満の株と、ストップ高で買えない株は除いてある。
 
 ## 答え方
 
 持っている株は、どの問でも「なし」。引けの前に買い、あすの朝の寄りで全部売る。1問につき、次の3つを決める。
 
-- "regime": "上げ"・"急落"・"どちらでもない" のどれか（手順2）
+- "regime": "急落"・"上げ"・"ふつう"・"下げ" のどれか（手順2）
 - "hold": 資産の何%を持ち越すか（0〜90 の数。休むなら 0）
 - "picks": 買いたい順に、ちょうど20銘柄の番号。**休む日（hold が 0）でも、買うとしたらの20銘柄を必ず選ぶ**
 
 ```json
-{{"{q}": {{"regime": "上げ", "hold": 80, "picks": ["07", "31", …20個]}}, …}}
+{{"{q}": {{"regime": "ふつう", "hold": 40, "picks": ["07", "31", …20個]}}, …}}
 ```
 """
 
@@ -261,6 +269,9 @@ def build(daily: str, five: str, index: str, out: Path, log=print) -> None:
         buy, early = f5.upto(d, BUY)["last"], f5.upto(np.datetime64(nx.date()), "09:10")["last"]
         r = pd.DataFrame({"buy": buy, "r_open": b.O.loc[nx].reindex(f5.tickers).to_numpy() / buy - 1, "r_0915": early / buy - 1,
                           "r_close": b.C.loc[nx].reindex(f5.tickers).to_numpy() / buy - 1}, index=f5.tickers)
+        fa = b.factor.reindex(columns=f5.tickers).loc[nx].to_numpy()
+        pc_ = b.C.reindex(columns=f5.tickers).iloc[i].to_numpy() * fa                     # 次の日の値幅制限を超える始値は、データの誤りとして数えない
+        r.loc[np.abs(b.O.loc[nx].reindex(f5.tickers).to_numpy() * fa - pc_) > width(pc_) * 1.01 + 1, ["r_open", "r_0915", "r_close"]] = np.nan
         m = set(machine(c))
         for n, (t, x) in zip(labels, c.iterrows()):
             keys.append((qid[d], who[d] + 1, k.date(), n, t, x["sec"], int(x["k"]), round(x["score"], 4), int(t in m), *r.loc[t].round(6)))
