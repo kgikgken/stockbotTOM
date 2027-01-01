@@ -14,11 +14,11 @@ import numpy as np
 import pandas as pd
 
 from .backtest import TOPIX_ETF
-from .backtest_big import NEW, OLD, PER_YEAR, load_prices, on_calendar
+from .backtest_big import NEW, OLD, PER_YEAR, index_series, load_prices, on_calendar
 from .backtest_events import panel
 from .backtest_factors import COST, HOLD
 from .backtest_ideas import paid
-from .backtest_ideas2 import load_long, nw_t, topix_series
+from .backtest_ideas2 import nw_t
 
 SETS = ("mix", "mix5", "mix3", "B_div", "B_high52", "B_mom", "B_all", "L_all")
 
@@ -69,11 +69,22 @@ def table(x: pd.DataFrame, period: str) -> list[dict]:
     return rows
 
 
+def big_payments(h: dict, e: dict, floor: float = 0.07) -> None:
+    """売買代金の大きい銘柄で、1回の配当が株価の7%を超えるもの（単位の誤りが無いか目で見る）。"""
+    col = {t: j for j, t in enumerate(h["tickers"])}
+    close = pd.DataFrame(h["C"]).ffill().to_numpy()
+    turn = pd.DataFrame(h["C"] * h["V"]).rolling(20, min_periods=1).mean().to_numpy()
+    for d, t, a in sorted(zip(e["div_dates"], e["div_tickers"], e["div_amounts"])):
+        i, j = int(np.searchsorted(h["dates"], d, side="right")) - 1, col.get(t)
+        if j is not None and i >= 1 and a > floor * close[i - 1, j] and turn[i - 1, j] >= 3e9:
+            print(f"   配当 {t} {d} {a:10.2f} ÷ {close[i - 1, j]:10.1f} = {a / close[i - 1, j] * 100:.1f}%")
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 4:
         print(__doc__)
         return 2
-    topix = topix_series(load_long(argv[2]))
+    topix = index_series(argv[2])
     out = Path(argv[3])
     out.mkdir(parents=True, exist_ok=True)
     td, _, tc, tdiv = topix
@@ -85,6 +96,7 @@ def main(argv: list[str]) -> int:
     xs = {}
     for name, path, span in (("2009-2017", argv[0], OLD), ("2018-2025", argv[1], NEW)):
         h, e = load_prices(path)
+        big_payments(h, e)
         xs[name] = every_day(on_calendar(h, topix[0]), e, topix, span)
     xs["2009-2025"] = pd.concat([xs["2009-2017"], xs["2018-2025"]], ignore_index=True)
     rows = [r for name, x in xs.items() for r in table(x, name)]

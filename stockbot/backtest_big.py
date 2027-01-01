@@ -31,6 +31,7 @@ BASKETS = ("B_div", "B_high52", "B_mom", "B_all", "L_all")
 MIX = ("B_div", "B_high52")
 PER_YEAR = 245 / HOLD
 MAX_DIV = 0.5                            # 1回の配当がこれ（株価に対する割合）を超えたらデータの誤りとみなす
+INDEX_YIELD = 0.019                      # 1306.T の分配金が無い年（2009〜2012）に仮定する利回り（2013〜2019 の平均あたり）
 T_ALL, EDGE_MIN, YEARS_MIN = 2.0, 2.0, 5
 
 
@@ -75,6 +76,26 @@ def download(which: str, path: str, log=print) -> None:
         div_dates=np.array(d_d, dtype="datetime64[D]").astype("int64"), div_amounts=np.array(d_a, dtype=np.float64),
     )
     log(f"backtest_big: 保存 {path}（{len(dates)} 日 × {len(got)}/{len(tickers)} 銘柄、配当 {len(d_a)} 回）")
+
+
+def index_series(path: str, log=print) -> tuple:
+    """比べる相手（1306.T）の日足と分配金。yfinance の分配金は、2015 年の分が10倍で、2009〜2012 年の分が無いので直す。"""
+    td, to, tc, tdiv = topix_series(load_long(path), log=lambda m: None)
+    dd, da = (np.array(x) for x in tdiv[TOPIX_ETF])
+    da = da.astype(float)
+    price = tc[np.clip(np.searchsorted(td, dd) - 1, 0, len(td) - 1)]
+    big = da > 0.05 * price
+    if big.any():
+        log(f"backtest_big: 1306.T の分配金を10分の1に直した: {[str(x) for x in dd[big]]}")
+        da = np.where(big, da / 10, da)
+    have = {str(x)[:4] for x in dd}
+    for y in range(int(str(td[0])[:4]), 2018):
+        if str(y) not in have:
+            i = int(np.searchsorted(td, np.datetime64(f"{y}-07-10")))
+            dd, da = np.append(dd, td[i]), np.append(da, tc[i - 1] * INDEX_YIELD)
+            log(f"backtest_big: 1306.T の {y} 年の分配金が無いので、{INDEX_YIELD:.1%} と仮定して {td[i]} に足した")
+    k = np.argsort(dd)
+    return td, to, tc, {TOPIX_ETF: (dd[k], da[k])}
 
 
 def load_prices(path: str, log=print) -> tuple[dict, dict]:
@@ -187,7 +208,7 @@ def main(argv: list[str]) -> int:
         from .data import load_universe
 
         uni = load_universe()
-        topix = topix_series(load_long(argv[3]))
+        topix = index_series(argv[3])
         h0, e0 = load_prices(argv[1])
         h1, e1 = load_prices(argv[2])
         out = Path(argv[4])

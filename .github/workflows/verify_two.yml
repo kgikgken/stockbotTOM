@@ -1,6 +1,6 @@
 name: stockbot-verify-two
 
-# 2つの案の確かめ（docs/verify_plan_2027-01-01.md）と検算。LINE には送らない。
+# 2つの案の確かめ（docs/verify_plan_2027-01-01.md）と検算（比べる相手の分配金を直した）。LINE には送らない。
 on:
   workflow_dispatch:
   push:

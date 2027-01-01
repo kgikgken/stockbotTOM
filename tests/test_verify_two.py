@@ -225,3 +225,17 @@ def test_check_gives_the_same_numbers_as_the_main_count():
     for col in ("B_div", "B_high52", "B_mom", "B_all", "mix", "mix5", "mix3", "topix"):
         x = a.set_index("buy")[col]
         np.testing.assert_allclose(x.to_numpy(), b.loc[x.index, col].to_numpy(), atol=1e-6, err_msg=col)
+
+
+def test_index_distributions_are_repaired(tmp_path):
+    """1306.T の分配金: 10倍で入っている年を直し、無い年は仮の利回りで足す。"""
+    d = np.arange("2009-01-05", "2018-12-28", dtype="datetime64[D]")
+    d = d[np.isin((d.view("int64") + 3) % 7, range(5))]
+    c = np.full((len(d), 1), 150.0)
+    f = tmp_path / "long.npz"
+    dd = np.array([f"{y}-07-10" for y in range(2013, 2019)], dtype="datetime64[D]")
+    np.savez_compressed(f, dates=d.view("int64"), tickers=np.array([TOPIX_ETF]), O=c, H=c, L=c, C=c, V=c, us_dates=np.array([], dtype="int64"),
+                        us_tickers=np.array([], dtype="<U1"), us_close=np.zeros((0, 0)), div_dates=dd.view("int64"), div_amounts=np.array([2.0, 2.0, 23.0, 2.7, 2.6, 3.0]))
+    _, _, _, t = big.index_series(str(f), log=lambda m: None)
+    got = {str(x)[:4]: round(float(a), 2) for x, a in zip(*t[TOPIX_ETF])}
+    assert got["2015"] == 2.3 and got["2014"] == 2.0 and got["2009"] == got["2012"] == 2.85 and len(got) == 10

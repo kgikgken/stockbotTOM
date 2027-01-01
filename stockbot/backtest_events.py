@@ -23,10 +23,10 @@ import numpy as np
 import pandas as pd
 
 from .backtest import TOPIX_ETF
-from .backtest_big import load_prices
+from .backtest_big import index_series, load_prices
 from .backtest_factors import COST, JUMP
 from .backtest_ideas import dividend_table, paid
-from .backtest_ideas2 import load_long, nw_t, topix_series
+from .backtest_ideas2 import nw_t
 from .screen import MIN_AVG_TURNOVER
 
 API = "https://webapi.yanoshin.jp/webapi/tdnet/list/"
@@ -370,7 +370,7 @@ def main(argv: list[str]) -> int:
     if argv and argv[0] == "run" and len(argv) == 5:
         out = Path(argv[4])
         out.mkdir(parents=True, exist_ok=True)
-        topix = topix_series(load_long(argv[2]))
+        topix = index_series(argv[2])
         p = panel(*load_prices(argv[1]), topix[0])
         ev = events(pd.read_csv(argv[3], dtype=str))
         rows = build(p, topix, ev)
