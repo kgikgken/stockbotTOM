@@ -35,19 +35,19 @@ jobs:
         run: echo "steps=$(head -1 bnf/STEP)" >> "$GITHUB_OUTPUT"
       - name: Restore the daily bars (1999-2009)
         id: px
-        if: steps.step.outputs.steps != 'recent'
+        if: steps.step.outputs.steps != 'recent' && !startsWith(steps.step.outputs.steps, 'rehearsal')
         uses: actions/cache@v6
         with:
           path: bt/bnf.npz
           key: bnf-prices-v2
       - name: Restore what was already downloaded
-        if: steps.step.outputs.steps != 'recent' && steps.px.outputs.cache-hit != 'true'
+        if: steps.step.outputs.steps != 'recent' && !startsWith(steps.step.outputs.steps, 'rehearsal') && steps.px.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v6
         with:
           path: bt/bnf.npz
           key: bnf-prices-v1
       - name: Download the daily bars (1999-2009)
-        if: steps.step.outputs.steps != 'recent' && steps.px.outputs.cache-hit != 'true'
+        if: steps.step.outputs.steps != 'recent' && !startsWith(steps.step.outputs.steps, 'rehearsal') && steps.px.outputs.cache-hit != 'true'
         run: |
           if [ -f bt/bnf.npz ]; then mv bt/bnf.npz bt/old.npz; fi
           python -m bnf.prices bt/bnf.npz bt/old.npz
@@ -73,7 +73,7 @@ jobs:
         run: python -m bnf.backtest bt/bnf.npz bt/late.npz bt/long.npz out
       - name: Restore the recent bars (daily since 2026-08, five minutes since 2026-11)
         id: recent
-        if: contains(steps.step.outputs.steps, 'recent')
+        if: contains(steps.step.outputs.steps, 'recent') || startsWith(steps.step.outputs.steps, 'rehearsal')
         uses: actions/cache@v6
         with:
           path: |
@@ -81,10 +81,27 @@ jobs:
             bt/five.npz
           key: bnf-recent-v1
       - name: Download the recent bars
-        if: contains(steps.step.outputs.steps, 'recent') && steps.recent.outputs.cache-hit != 'true'
+        if: (contains(steps.step.outputs.steps, 'recent') || startsWith(steps.step.outputs.steps, 'rehearsal')) && steps.recent.outputs.cache-hit != 'true'
         run: python -m bnf.prices recent bt/recent.npz bt/five.npz
+      - name: Restore the index bars (five minutes since 2026-11)
+        id: index5
+        if: startsWith(steps.step.outputs.steps, 'rehearsal')
+        uses: actions/cache@v6
+        with:
+          path: bt/index5.npz
+          key: bnf-index5-v1
+      - name: Download the index bars
+        if: startsWith(steps.step.outputs.steps, 'rehearsal') && steps.index5.outputs.cache-hit != 'true'
+        run: python -m bnf.rehearsal index bt/index5.npz
+      - name: Rehearsal (the last two months of 2026, no money, nothing sent)
+        if: startsWith(steps.step.outputs.steps, 'rehearsal')
+        run: |
+          case "${{ steps.step.outputs.steps }}" in
+            "rehearsal check") python -m bnf.rehearsal check bt/recent.npz bt/five.npz bt/index5.npz ;;
+            "rehearsal build") python -m bnf.rehearsal build bt/recent.npz bt/five.npz bt/index5.npz out ;;
+          esac
       - name: Study
-        if: steps.step.outputs.steps != 'rule' && steps.step.outputs.steps != 'recent'
+        if: steps.step.outputs.steps != 'rule' && steps.step.outputs.steps != 'recent' && !startsWith(steps.step.outputs.steps, 'rehearsal')
         run: python -m bnf.study "$(head -1 bnf/STEP)" bt/bnf.npz out
       - name: Save (to the branch on the second line of STEP)
         run: |
