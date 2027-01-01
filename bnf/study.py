@@ -148,7 +148,7 @@ def quiz(b, f, out: Path, log=print) -> None:
 
 
 def main(argv: list[str]) -> int:
-    steps, px, out = argv[0].split(), argv[1], Path(argv[2])
+    steps, px, out = [s for s in argv[0].split() if s != "rule"], argv[1], Path(argv[2])      # rule は bnf.backtest が受け持つ
     out.mkdir(parents=True, exist_ok=True)
     if steps == ["diag"]:
         diag(px)

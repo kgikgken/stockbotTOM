@@ -89,6 +89,10 @@ jobs:
           fi
           cp /tmp/out/* .
           (cd /tmp/out && ls) | xargs git add
+          if [ "$BRANCH" = "backtest-results" ] && ! grep -q "B・N・F の判断を写す" README.md; then
+            printf "B・N・F の判断を写す（docs/bnf_2027-01-01.md）: bnf_*.csv・bnf_test_*\n" >> README.md
+            git add README.md
+          fi
           git diff --cached --quiet && exit 0
           git commit -q -m "bnf: study (${{ github.sha }})"
           git push -q origin "HEAD:$BRANCH"

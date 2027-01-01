@@ -138,7 +138,7 @@ def sector_table(f: dict, sec: pd.Series, day, floor: float = 1e7) -> pd.DataFra
     x = x[(x["tov"] >= floor) & x["ret1"].notna() & (x["sec"] != "不明")]
     g = x.groupby("sec")
     t = pd.DataFrame({"n": g.size(), "ret1": g["ret1"].mean(), "up": g["ret1"].apply(lambda s: float((s > 0).mean())),
-                      "vr": g["vr"].median(), "ret5": g["ret5"].mean(), "tov": g["tov"].sum()})
+                      "vr": g["vr"].median(), "ret5": g["ret5"].mean(), "tov": g["tov"].apply(lambda s: s[s < 3e11].sum())})
     return t.sort_values("ret1", ascending=False)
 
 
