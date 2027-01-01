@@ -1,0 +1,57 @@
+name: stockbot-bnf
+
+# B・N・F の判断を写すための突き合わせ（docs/bnf_2027-01-01.md）。LINE には送らない。
+# 2000〜2009年の日足はキャッシュに残す。STEP に書いたものだけを動かす。
+on:
+  workflow_dispatch:
+  push:
+    branches: ["bnf-2027-01-01"]
+    paths: ["bnf/STEP"]
+
+concurrency:
+  group: stockbot-bnf
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+          mkdir -p bt out
+      - name: Restore the daily bars (1999-2009)
+        id: px
+        uses: actions/cache@v6
+        with:
+          path: bt/bnf.npz
+          key: bnf-prices-v1
+      - name: Download the daily bars (1999-2009)
+        if: steps.px.outputs.cache-hit != 'true'
+        run: python -m bnf.prices bt/bnf.npz
+      - name: Study
+        run: python -m bnf.study "$(head -1 bnf/STEP)" bt/bnf.npz out
+      - name: Save to the backtest-results branch
+        run: |
+          if [ -z "$(ls out)" ]; then echo "保存するものは無い"; exit 0; fi
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          cp -r out /tmp/out
+          git checkout -q -B backtest-results origin/backtest-results
+          cp /tmp/out/* .
+          git add $(ls /tmp/out)
+          git diff --cached --quiet && exit 0
+          git commit -q -m "bnf: study (${{ github.sha }})"
+          git push -q origin HEAD:backtest-results
