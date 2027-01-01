@@ -13,7 +13,7 @@ MIN_TOV = 1e8                      # 候補にする売買代金（円）
 
 
 def pct(x, d: int = 1) -> str:
-    return "—" if x is None or not np.isfinite(x) else f"{x * 100:+.{d}f}%"
+    return "—" if x is None or not np.isfinite(x) or abs(x) > 5 else f"{x * 100:+.{d}f}%"         # 500% を超える値は、データの誤りとみなす
 
 
 def yen(x) -> str:

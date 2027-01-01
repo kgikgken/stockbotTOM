@@ -5,7 +5,7 @@ name: stockbot-bnf
 on:
   workflow_dispatch:
   push:
-    branches: ["bnf-2027-01-01"]
+    branches: ["bnf-2027-01-01", "bnf-exam-2027-01-02"]
     paths: ["bnf/STEP"]
 
 concurrency:
@@ -35,18 +35,19 @@ jobs:
         run: echo "steps=$(head -1 bnf/STEP)" >> "$GITHUB_OUTPUT"
       - name: Restore the daily bars (1999-2009)
         id: px
+        if: steps.step.outputs.steps != 'recent'
         uses: actions/cache@v6
         with:
           path: bt/bnf.npz
           key: bnf-prices-v2
       - name: Restore what was already downloaded
-        if: steps.px.outputs.cache-hit != 'true'
+        if: steps.step.outputs.steps != 'recent' && steps.px.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v6
         with:
           path: bt/bnf.npz
           key: bnf-prices-v1
       - name: Download the daily bars (1999-2009)
-        if: steps.px.outputs.cache-hit != 'true'
+        if: steps.step.outputs.steps != 'recent' && steps.px.outputs.cache-hit != 'true'
         run: |
           if [ -f bt/bnf.npz ]; then mv bt/bnf.npz bt/old.npz; fi
           python -m bnf.prices bt/bnf.npz bt/old.npz
@@ -70,8 +71,20 @@ jobs:
       - name: The rule in other years
         if: contains(steps.step.outputs.steps, 'rule')
         run: python -m bnf.backtest bt/bnf.npz bt/late.npz bt/long.npz out
+      - name: Restore the recent bars (daily since 2026-08, five minutes since 2026-11)
+        id: recent
+        if: contains(steps.step.outputs.steps, 'recent')
+        uses: actions/cache@v6
+        with:
+          path: |
+            bt/recent.npz
+            bt/five.npz
+          key: bnf-recent-v1
+      - name: Download the recent bars
+        if: contains(steps.step.outputs.steps, 'recent') && steps.recent.outputs.cache-hit != 'true'
+        run: python -m bnf.prices recent bt/recent.npz bt/five.npz
       - name: Study
-        if: steps.step.outputs.steps != 'rule'
+        if: steps.step.outputs.steps != 'rule' && steps.step.outputs.steps != 'recent'
         run: python -m bnf.study "$(head -1 bnf/STEP)" bt/bnf.npz out
       - name: Save (to the branch on the second line of STEP)
         run: |
