@@ -13,3 +13,4 @@
 2つの案の確かめ（docs/verify_plan_2027-01-01.md）: verify_*.csv（bf49bc925a6b84156a497c793fc7fa427d53afdb）
 2つの案の確かめ（docs/verify_plan_2027-01-01.md）: verify_*.csv（bd9f32767606a0ea81f312578620dbea015115ef）
 2つの案の確かめ（docs/verify_plan_2027-01-01.md）: verify_*.csv（77d924d38d99837e49acf03f0e4a92625f4f9b71）
+B・N・F の判断を写す（docs/bnf_2027-01-01.md）: bnf_*.csv・bnf_test_*
