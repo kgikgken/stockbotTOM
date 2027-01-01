@@ -10,3 +10,4 @@
 組み直した Core・Watch とフィボナッチ（docs/rebuild_plan_2026-12-23.md）: rebuild_*（2018-01-04〜2025-12-25、3b51dd3a30ebe25b0a2194c29af5602ae73da0d5）
 組み直した新天地流（docs/rebuild_plan_2026-12-23.md）: rebuild_sh_*・sh_picks_long（2018-01-04〜2025-12-25、3営業日おき、3b51dd3a30ebe25b0a2194c29af5602ae73da0d5）
 2つの案の確かめ（docs/verify_plan_2027-01-01.md）: verify_*.csv（22265e92b4de2e555f9f37aebbc5895eb9aef40f）
+2つの案の確かめ（docs/verify_plan_2027-01-01.md）: verify_*.csv（bf49bc925a6b84156a497c793fc7fa427d53afdb）
