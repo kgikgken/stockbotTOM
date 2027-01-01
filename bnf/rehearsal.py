@@ -297,8 +297,12 @@ def _t(x: pd.Series) -> float:
     return float(x.mean() / (x.std(ddof=1) / np.sqrt(len(x)))) if len(x) > 2 and x.std(ddof=1) > 0 else np.nan
 
 
-def score(key: pd.DataFrame, nights: pd.DataFrame, reply: dict, cost: float = 0.001) -> tuple[pd.DataFrame, dict]:
-    """1晩ごとの成績と、決めておいた線とのくらべ。reply は {"Q01": {"regime", "hold", "picks"}, …}。"""
+def score(key: pd.DataFrame, nights: pd.DataFrame, reply: dict, cost: float = 0.001, broken: tuple = ()) -> tuple[pd.DataFrame, dict]:
+    """1晩ごとの成績と、決めておいた線とのくらべ。reply は {"Q01": {"regime", "hold", "picks"}, …}。broken は外して数える銘柄（計画の追記2）。"""
+    if broken:
+        key = key[~key["ticker"].isin(broken)].copy()
+        r = key.assign(a=key["k"] >= 5).sort_values(["q", "a", "score"], ascending=[True, False, False]).groupby("q").head(PICKS).index
+        key["machine"] = key.index.isin(r).astype(int)
     k = key.set_index(["q", "n"])
     rows = []
     for _, x in nights.sort_values("day").iterrows():
