@@ -15,11 +15,18 @@ import pandas as pd
 
 from stockbot.data import _one, load_universe
 
-from .features import load, sectors
+from . import rule
+from .features import Bars, load, sectors
 
 NOW, BUY = "14:45", "14:55"                       # 5分足の始まりの時刻。14:45 の足の終わり = 14:50（場面）、14:55 の足の終わり = 15:00（買う値段）
 FIRST, LAST = "2026-11-04", "2026-12-29"          # 場面を作る日（翌朝の寄りが分かる日まで）
 IDX = ("^N225", "1306.T")
+PHI = 0.70                                        # 14:50 までの出来高・売買代金は、ふつう1日の約7割（全部の日で同じ数字を使う）
+LIQ, MAIN = 12e8, 40e8                            # 3億円・10億円を、いまの市場の大きさに合わせて4倍にしたもの
+TOP, PICKS, AGENTS, SEED = 25, 20, 4, 20270102
+LIMITS = ((100, 30), (200, 50), (500, 80), (700, 100), (1000, 150), (1500, 300), (2000, 400), (3000, 500), (5000, 700), (7000, 1000),
+          (10000, 1500), (15000, 3000), (20000, 4000), (30000, 5000), (50000, 7000), (70000, 10000), (100000, 15000), (150000, 30000),
+          (200000, 40000), (300000, 50000), (500000, 70000))                  # いまの値幅制限（東証）
 
 
 def fetch_index(path: str, log=print) -> None:
@@ -73,7 +80,7 @@ class Five:
 
 
 def check(daily: str, five: str, index: str, log=print) -> None:
-    b = load(daily, log)
+    b = load(daily, log, fix=False)
     f = Five(five, b)
     days = [d for d in np.unique(f.day)]
     log(f"check: 5分足 {len(f.tickers)} 銘柄 × {len(days)} 日（{days[0]}〜{days[-1]}）、時刻 {sorted(set(f.hm))[:3]}…{sorted(set(f.hm))[-4:]}")
@@ -98,6 +105,180 @@ def check(daily: str, five: str, index: str, log=print) -> None:
             t, x = z[f"t_{k}"].astype("datetime64[m]"), z[f"x_{k}"]
             dd = np.unique(t.astype("datetime64[D]"))
             log(f"check: 指数 {k} 5分足 {len(dd)} 日・1日 {len(t) / len(dd):.0f} 本、欠け {int(np.isnan(x).any(axis=1).sum())}")
+
+
+def width(prev: np.ndarray) -> np.ndarray:
+    return np.select([prev < t for t, _ in LIMITS], [float(w) for _, w in LIMITS], np.nan)
+
+
+def snap(b: Bars, f5: Five, sec: pd.Series, d) -> pd.DataFrame:
+    """14:50 の時点で分かる形（前の日までの日足・今日の始値・14:50 までの5分足だけを使う）。"""
+    k = pd.Timestamp(d)
+    i, t = b.C.index.get_loc(k), f5.tickers
+    C, H, V, O = (getattr(b, x).reindex(columns=t) for x in ("C", "H", "V", "O"))
+    now, noon, two = f5.upto(d, NOW), f5.upto(d, "11:25"), f5.upto(d, "13:55")
+    prev = C.iloc[max(0, i - 5):i].ffill().iloc[-1].to_numpy()
+    o, last = O.iloc[i].to_numpy(), now["last"]
+    hi, lo = np.fmax(now["high"], o), np.fmin(now["low"], o)
+    fac = b.factor.reindex(columns=t).iloc[i].to_numpy()
+    past = C.iloc[i - 24:i]
+    with np.errstate(all="ignore"):
+        u = pd.DataFrame({
+            "sec": sec.reindex(t).to_numpy(), "px": last * fac, "gap": o / prev - 1, "noon": noon["last"] / prev - 1, "two": two["last"] / prev - 1,
+            "ret1": last / prev - 1, "pos": np.where(hi > lo, (last - lo) / (hi - lo), np.nan),
+            "ret5": last / C.iloc[i - 5].to_numpy() - 1, "ret20": last / C.iloc[i - 20].to_numpy() - 1,
+            "dev25": np.where(past.notna().sum().to_numpy() >= 22, last / ((past.sum().to_numpy() + last) / (past.notna().sum().to_numpy() + 1)) - 1, np.nan),
+            "hi60": last / np.fmax(H.iloc[i - 59:i].max().to_numpy(), hi) - 1, "hi20": last / np.fmax(H.iloc[i - 19:i].max().to_numpy(), hi) - 1,
+            "vr": now["vol"] / PHI / V.iloc[i - 25:i].where(lambda x: x > 0).mean().to_numpy(),
+            "tov": now["tov"] / PHI, "shares": now["vol"] / PHI / fac,
+            "stop": last * fac >= (prev * fac + width(prev * fac)) * 0.9999}, index=t)
+    return u[np.isfinite(u["ret1"]) & (now["vol"] > 0)]
+
+
+def conditions(u: pd.DataFrame) -> pd.Series:
+    """6つの条件（売買代金だけ、いまの市場の大きさに合わせて読みかえる）。"""
+    return rule.conditions(u.assign(tov=u["tov"] * 1e9 / MAIN)).sum(axis=1)
+
+
+def choose(u: pd.DataFrame) -> pd.DataFrame:
+    """候補: 上がっている株の、値上がり率・出来高・売買代金のそれぞれ上位25。順位は、見込みの売買代金が12億円以上の株の中で数える。"""
+    x = u[u["tov"] >= LIQ].copy()
+    x["sret"] = rule.sector_mean(x)
+    x["k"], x["score"] = conditions(x), rule.score(x)
+    for c, n in (("ret1", "r_up"), ("shares", "r_sh"), ("tov", "r_tov")):
+        x[n] = x[c].rank(ascending=False, method="first").astype(int)
+    y = x[(x["ret1"] > 0) & ~x["stop"]]
+    keep = set()
+    for c in ("ret1", "shares", "tov"):
+        keep |= set(y.sort_values(c, ascending=False).index[:TOP])
+    return y.loc[[t for t in y.index if t in keep]]
+
+
+def machine(c: pd.DataFrame) -> list:
+    """点数だけで選ぶ20銘柄（5つ以上に合うものが先）。"""
+    return c.assign(a=c["k"] >= 5).sort_values(["a", "score"], ascending=False).index[:PICKS].tolist()
+
+
+def pc(x, n: int = 1) -> str:
+    return "—" if x is None or not np.isfinite(x) or abs(x) > 5 else f"{x * 100:+.{n}f}"
+
+
+def market_text(b: Bars, ix: dict, u: pd.DataFrame, d) -> str:
+    k = pd.Timestamp(d)
+    t, x = ix["t_N225"].astype("datetime64[m]"), ix["x_N225"]
+    w = (t.astype("datetime64[D]") == np.datetime64(d, "D")) & (np.array([str(v)[11:16] for v in t]) <= NOW)
+    o, h, lo, now = x[w, 0][0], np.nanmax(x[w, 1]), np.nanmin(x[w, 2]), x[w, 3][-1]
+    days = pd.DatetimeIndex(ix["d_N225"].astype("datetime64[D]"))
+    y = pd.DataFrame(ix["y_N225"], index=days, columns=["O", "H", "L", "C"])
+    y = y[(y.index < k) & y["C"].notna()]
+    c = y["C"]
+    ma_now, ma_5 = (c.iloc[-24:].sum() + now) / 25, c.iloc[-29:-4].mean()
+    dev = c / c.rolling(25).mean() - 1
+    p = c.iloc[-1]
+    us = {}
+    yday = c.index[-1]
+    for s, n in (("^GSPC", "S&P500"), ("^IXIC", "ナスダック")):
+        z = b.index[s]["Close"]
+        us[n] = z[z.index < k].iloc[-1] / z[z.index < yday].iloc[-1] - 1
+    g = u[u["tov"] >= LIQ]
+    return "\n".join([
+        f"- 前の晩の米国: " + "、".join(f"{n} {pc(v)}%" for n, v in us.items()),
+        f"- 日経平均（14:50）: 前の日の引けから {pc(now / p - 1)}%（寄り {pc(o / p - 1)}%・高値 {pc(h / p - 1)}%・安値 {pc(lo / p - 1)}%）",
+        f"- 日経平均の位置: 5日で {pc(now / c.iloc[-5] - 1)}%、20日で {pc(now / c.iloc[-20] - 1)}%、25日線から {pc(now / ma_now - 1)}%"
+        f"（線の向きは5日で {pc(ma_now / ma_5 - 1)}%）、60日の高値から {pc(now / max(y['H'].iloc[-59:].max(), h) - 1)}%",
+        f"- 25日線からの乖離で、直近1年のいちばん深い所（きのうまで）: {pc(dev.iloc[-250:].min())}%",
+        f"- 売買代金の多い {len(g)} 銘柄: 上がっている株 {(g['ret1'] > 0).mean():.0%}、1銘柄の平均 {pc(g['ret1'].mean())}%、25日線から20%以上下の株 {(g['dev25'] <= -.2).mean():.1%}"])
+
+
+def sector_text(u: pd.DataFrame) -> str:
+    g = u[(u["tov"] >= LIQ / 4) & (u["sec"] != "不明")].groupby("sec")
+    t = pd.DataFrame({"n": g.size(), "r": g["ret1"].mean(), "up": g["ret1"].apply(lambda s: (s > 0).mean()), "vr": g["vr"].median(), "r5": g["ret5"].mean()})
+    t = t[t["n"] >= 4].sort_values("r", ascending=False)
+    line = lambda r: f"{r.Index} {pc(r.r)}%（上がり {r.up:.0%}・出来高 {r.vr:.1f}倍・5日 {pc(r.r5)}%）"
+    return "- 強い順: " + "／".join(line(r) for r in t.head(8).itertuples()) + "\n- 弱いほう: " + "／".join(line(r) for r in t.tail(2).itertuples())
+
+
+def table(c: pd.DataFrame, labels: list) -> str:
+    rows = ["|番号|業種|株価|寄り|前場|14時|いま|位置|5日|20日|25日線|60日高値|出来高|代金|順位|条件|", "|" + "---|" * 16]
+    for n, (_, r) in zip(labels, c.iterrows()):
+        rows.append("|" + "|".join([n, r["sec"], f"{r['px']:,.0f}", pc(r["gap"]), pc(r["noon"]), pc(r["two"]), pc(r["ret1"]),
+                                    "—" if not np.isfinite(r["pos"]) else f"{r['pos']:.2f}", pc(r["ret5"], 0), pc(r["ret20"], 0), pc(r["dev25"], 0), pc(r["hi60"], 0),
+                                    "—" if not np.isfinite(r["vr"]) else f"{r['vr']:.1f}", f"{r['tov'] / 1e8:,.0f}", f"{r['r_up']}/{r['r_sh']}/{r['r_tov']}", f"{r['k']}"]) + "|")
+    return "\n".join(rows)
+
+
+HEAD = """# 予行演習の場面（{n}問）
+
+本当にあった日の、14:50（引けの40分前）の場面。銘柄名・日付・指数の水準は伏せてある。1問ずつ別の日で、順番は混ぜてある。
+ほかの問の中身を使わず、1問ごとに、その場面だけで決める。
+
+## 読み方
+
+- 値動きは全部、前の日の引けからの%。「寄り」「前場」（前場の引け）「14時」「いま」（14:50）は、その時刻の値。「位置」は今日の値幅の中の場所（1.00 が高値）。
+- 「出来高」は、直近25日の平均の何倍になりそうか。「代金」は、1日の売買代金の見込み（億円）。
+- 「順位」は、値上がり率／出来高（株数）／売買代金の順位。「条件」は、手順3の6つの条件に合った数。
+- **いまの市場は当時の約4倍の大きさ**なので、手順3の「10億円」は40億円、「3億円」は12億円に読みかえてある（「条件」の数も、そうして数えた）。
+- 候補は、上がっている株のうち、3つのランキングの上位にいるもの。12億円未満の株と、ストップ高で買えない株は除いてある。
+
+## 答え方
+
+持っている株は、どの問でも「なし」。引けの前に買い、あすの朝の寄りで全部売る。1問につき、次の3つを決める。
+
+- "regime": "上げ"・"急落"・"どちらでもない" のどれか（手順2）
+- "hold": 資産の何%を持ち越すか（0〜90 の数。休むなら 0）
+- "picks": 買いたい順に、ちょうど20銘柄の番号。**休む日（hold が 0）でも、買うとしたらの20銘柄を必ず選ぶ**
+
+```json
+{{"{q}": {{"regime": "上げ", "hold": 80, "picks": ["07", "31", …20個]}}, …}}
+```
+"""
+
+
+def build(daily: str, five: str, index: str, out: Path, log=print) -> None:
+    b = load(daily, log, fix=False)
+    f5 = Five(five, b)
+    with np.load(index) as z:
+        ix = {k: z[k] for k in z.files}
+    sec = sectors(load_universe(), b.tickers)
+    days = [d for d in np.unique(f5.day) if np.datetime64(FIRST) <= d <= np.datetime64(LAST)]
+    rng = np.random.default_rng(SEED)
+    who = {d: i % AGENTS for i, d in enumerate(days)}                         # 1つの AI には、とびとびの日を渡す
+    order = [d for a in range(AGENTS) for d in rng.permutation([x for x in days if who[x] == a])]
+    qid = {d: f"Q{i + 1:02d}" for i, d in enumerate(order)}
+    topix_t, topix_x = ix["t_1306"].astype("datetime64[m]"), ix["x_1306"]
+    topix_d = pd.DataFrame(ix["y_1306"], index=pd.DatetimeIndex(ix["d_1306"].astype("datetime64[D]")), columns=["O", "H", "L", "C"])
+    parts, keys, nights = {a: [] for a in range(AGENTS)}, [], []
+    for d in order:
+        u = snap(b, f5, sec, d)
+        c = choose(u)
+        c = c.loc[rng.permutation(c.index)]
+        labels = [f"{i + 1:02d}" for i in range(len(c))]
+        parts[who[d]].append(f"\n## {qid[d]}\n\n■地合い\n{market_text(b, ix, u, d)}\n\n■業種（1銘柄の平均）\n{sector_text(u)}\n\n■候補\n{table(c, labels)}\n")
+        # ここから下は答え合わせ（場面には出さない）
+        k = pd.Timestamp(d)
+        i = b.C.index.get_loc(k)
+        nx = b.C.index[i + 1]
+        buy, early = f5.upto(d, BUY)["last"], f5.upto(np.datetime64(nx.date()), "09:10")["last"]
+        r = pd.DataFrame({"buy": buy, "r_open": b.O.loc[nx].reindex(f5.tickers).to_numpy() / buy - 1, "r_0915": early / buy - 1,
+                          "r_close": b.C.loc[nx].reindex(f5.tickers).to_numpy() / buy - 1}, index=f5.tickers)
+        m = set(machine(c))
+        for n, (t, x) in zip(labels, c.iterrows()):
+            keys.append((qid[d], who[d] + 1, k.date(), n, t, x["sec"], int(x["k"]), round(x["score"], 4), int(t in m), *r.loc[t].round(6)))
+        liq = u.index[(u["tov"] >= LIQ) & ~u["stop"]]
+        w = (topix_t.astype("datetime64[D]") == d) & (np.array([str(v)[11:16] for v in topix_t]) <= BUY)
+        p = topix_x[w, 3][-1]
+        nights.append((qid[d], who[d] + 1, k.date(), nx.date(), len(c), len(liq), r.loc[liq, "r_open"].mean(), r.loc[liq, "r_0915"].mean(), r.loc[liq, "r_close"].mean(),
+                       r.loc[c.index, "r_open"].mean(), topix_d["O"].loc[nx] / p - 1, topix_d["C"].loc[nx] / p - 1, p))
+    out.mkdir(parents=True, exist_ok=True)
+    for a in range(AGENTS):
+        q = [qid[d] for d in order if who[d] == a]
+        (out / f"bnf_rehearsal_scene_{a + 1}.md").write_text(HEAD.format(n=len(q), q=q[0]) + "".join(parts[a]), encoding="utf-8")
+    key = pd.DataFrame(keys, columns=["q", "ai", "day", "n", "ticker", "sec", "k", "score", "machine", "buy", "r_open", "r_0915", "r_close"])
+    night = pd.DataFrame(nights, columns=["q", "ai", "day", "next", "cands", "liquid", "mkt_open", "mkt_0915", "mkt_close", "cand_open", "topix_open", "topix_close", "topix_1500"])
+    key.drop(columns="buy").to_csv(out / "bnf_rehearsal_key.csv", index=False)               # 株価そのものは書き出さない
+    night.to_csv(out / "bnf_rehearsal_nights.csv", index=False)
+    log(f"rehearsal: 場面 {len(order)}・候補 {night['cands'].min()}〜{night['cands'].max()}（真ん中 {night['cands'].median():.0f}）・市場の平均に使う銘柄 {night['liquid'].median():.0f}")
+    log(f"rehearsal: 成績が空の候補 {int(key['r_open'].isna().sum())}・±30%を超える候補 {int((key['r_open'].abs() > 0.3).sum())}（値は見ない）")
 
 
 def main(argv: list[str]) -> int:

@@ -191,3 +191,109 @@ def test_quiz_scenes_and_score(tmp_path):
     r = quiz.score(a, full)
     assert r["銘柄の合計"][0] == r["銘柄の合計"][1] and r["判断の合計"] == (11, 11)
     assert quiz.score(a, {})["判断の合計"][0] == 0
+
+
+def _rehearsal_files(tmp_path, change=None):
+    """作り物の日足・5分足・指数。change(D, F, X) で、あとの値動きを変えられる。"""
+    rng = np.random.default_rng(5)
+    days = pd.bdate_range("2026-08-03", "2026-12-30")
+    t = pd.read_csv("data/universe_jpx.csv")["ticker"].astype(str).tolist()[:150]
+    k, n = len(t), len(days)
+    c = 900 * np.exp(np.cumsum(rng.normal(0.001, 0.025, (n, k)), axis=0))
+    o = np.vstack([c[:1], c[:-1]]) * (1 + rng.normal(0, 0.006, (n, k)))
+    h, lo = np.maximum(o, c) * 1.004, np.minimum(o, c) * 0.996
+    v = rng.integers(4_000_000, 40_000_000, (n, k)).astype(float)
+    hm = [f"{a:02d}:{m:02d}" for a in range(9, 16) for m in range(0, 60, 5) if "09:00" <= f"{a:02d}:{m:02d}" <= "11:25" or "12:30" <= f"{a:02d}:{m:02d}" <= "15:25"]
+    fd = [d for d in days if d >= pd.Timestamp("2026-11-04")]
+    times = np.array([np.datetime64(f"{d.date()}T{x}") for d in fd for x in hm])
+    m = len(hm)
+    w = np.linspace(0, 1, m)[:, None]
+    C5 = np.vstack([o[days.get_loc(d)] * (1 - w) + c[days.get_loc(d)] * w for d in fd])
+    O5 = np.vstack([np.vstack([o[days.get_loc(d)][None], C5[i * m:(i + 1) * m - 1]]) for i, d in enumerate(fd)])
+    V5 = np.vstack([np.repeat(v[days.get_loc(d)][None] * 0.9 / m, m, axis=0) for d in fd])
+    D = dict(O=o, H=h, L=lo, C=c, V=v)
+    F = dict(O=O5, H=np.maximum(O5, C5), L=np.minimum(O5, C5), C=C5, V=V5)
+    idx = np.stack([np.stack([o[:, j], h[:, j], lo[:, j], c[:, j], v[:, j]], axis=1) for j in range(6)], axis=1)
+    X = dict(x_N225=np.stack([F[q][:, 0] for q in "OHLC"], axis=1), y_N225=np.stack([D[q][:, 0] for q in "OHLC"], axis=1),
+             x_1306=np.stack([F[q][:, 1] for q in "OHLC"], axis=1), y_1306=np.stack([D[q][:, 1] for q in "OHLC"], axis=1))
+    if change:
+        change(days, times, D, F, X, idx)
+    dd = days.values.astype("datetime64[D]").astype("int64")
+    np.savez(tmp_path / "d.npz", dates=dd, tickers=np.array(t), **D, sp_ticker=np.array([], dtype="U6"), sp_date=np.array([], dtype="int64"), sp_ratio=np.array([]),
+             ix_dates=dd, ix_tickers=np.array(["^N225", "^GSPC", "^IXIC", "^DJI", "^VIX", "JPY=X"]), IX=idx)
+    np.savez(tmp_path / "f.npz", times=times.astype("datetime64[m]").astype("int64"), tickers=np.array(t), **F)
+    tt = times.astype("datetime64[m]").astype("int64")
+    np.savez(tmp_path / "x.npz", t_N225=tt, d_N225=dd, t_1306=tt, d_1306=dd, **X)
+    return [str(tmp_path / q) for q in ("d.npz", "f.npz", "x.npz")]
+
+
+def _scene_of(files, day):
+    from stockbot.data import load_universe
+
+    from bnf import rehearsal as R
+    from bnf.features import load as load_bars, sectors
+
+    b = load_bars(files[0], fix=False)
+    f5 = R.Five(files[1], b)
+    with np.load(files[2]) as z:
+        ix = {k: z[k] for k in z.files}
+    u = R.snap(b, f5, sectors(load_universe(), b.tickers), day)
+    c = R.choose(u)
+    return R.market_text(b, ix, u, day) + R.sector_text(u) + R.table(c, [str(i) for i in range(len(c))]), R.machine(c)
+
+
+def test_rehearsal_scene_knows_nothing_after_1450(tmp_path):
+    day = np.datetime64("2026-11-20")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "c").mkdir()
+
+    def later(days, times, D, F, X, idx):
+        i = days.get_loc(pd.Timestamp(day))
+        for k in "HLCV":
+            D[k][i] *= 1.08                                     # その日の日足（始値のほか）は、14:50 にはまだ分からない
+        for k in "OHLCV":
+            D[k][i + 1:] *= 1.1
+        w = times >= np.datetime64("2026-11-20T14:50")
+        for k in "OHLCV":
+            F[k][w] *= 1.1
+        X["x_N225"][w] *= 1.1
+        X["y_N225"][i, 1:] *= 1.08
+        X["y_N225"][i + 1:] *= 1.1
+        idx[i:] *= 1.1                                          # その晩の米国も、まだ分からない
+
+    a = _scene_of(_rehearsal_files(tmp_path / "a"), day)
+    assert a == _scene_of(_rehearsal_files(tmp_path / "b", later), day)
+
+    def earlier(days, times, D, F, X, idx):
+        F["C"][times == np.datetime64("2026-11-20T14:45")] *= 1.03
+
+    assert a != _scene_of(_rehearsal_files(tmp_path / "c", earlier), day)
+
+
+def test_rehearsal_files_and_returns(tmp_path):
+    """伏せるべきものが場面に出ない。成績は 15:00 の値段から次の日の始値まで。"""
+    from bnf import rehearsal as R
+
+    files = _rehearsal_files(tmp_path)
+    R.build(*files, tmp_path / "out", lambda m: None)
+    key = pd.read_csv(tmp_path / "out" / "bnf_rehearsal_key.csv", dtype={"n": str})
+    night = pd.read_csv(tmp_path / "out" / "bnf_rehearsal_nights.csv")
+    assert sorted(night["q"]) == [f"Q{i:02d}" for i in range(1, len(night) + 1)] and (key.groupby("q")["machine"].sum() == R.PICKS).all()
+    for a in range(1, 5):
+        s = (tmp_path / "out" / f"bnf_rehearsal_scene_{a}.md").read_text(encoding="utf-8")
+        assert "2026-" not in s and ".T" not in s and s.count("\n## Q") == (night["ai"] == a).sum()
+        d = pd.to_datetime(night.loc[night["ai"] == a, "day"]).sort_values()
+        assert (d.diff().dropna().dt.days >= 4).all()                                     # とびとびの日
+    with np.load(files[0]) as z, np.load(files[1]) as y:
+        r = key.iloc[7]
+        j, di = list(z["tickers"]).index(r["ticker"]), z["dates"].astype("datetime64[D]")
+        buy = y["C"][y["times"].astype("datetime64[m]") == np.datetime64(f"{r['day']}T14:55"), j][0]
+        nxt = z["O"][np.searchsorted(di, np.datetime64(r["day"])) + 1, j]
+    assert r["r_open"] == pytest.approx(nxt / buy - 1, abs=2e-6)
+
+
+def test_price_limits_of_today():
+    from bnf import rehearsal as R
+
+    assert R.width(np.array([99.0, 100.0, 699.0, 999.0, 1000.0, 4999.0, 12000.0])).tolist() == [30, 50, 100, 150, 300, 700, 3000]
