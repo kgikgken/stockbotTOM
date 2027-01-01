@@ -25,61 +25,40 @@ class Bars:
     index: dict = field(default_factory=dict)      # {"^N225": DataFrame(Open..Volume)}
 
 
-LOTS = (1, 10, 50, 100, 500, 1000, 2000, 3000)          # 当時の売買単位
-UNIT_YEN = (3e3, 1e7)                                    # 1単位を買うのに要る金額として、ありえる範囲
-
-
-def _gcd(v: np.ndarray) -> int:
-    v = v[np.isfinite(v) & (v > 0)]
-    return int(np.gcd.reduce(np.round(v).astype(np.int64))) if len(v) else 0
+TOO_BIG, BIG = 3e11, 3e10                     # 1日の売買代金（円）。四半期の中央値が TOO_BIG を超えるのは桁の誤りとみなし、BIG まで下げる
 
 
 def fix_volume(C: pd.DataFrame, V: pd.DataFrame, splits: list, log=None) -> pd.DataFrame:
-    """Yahoo の出来高は、分割の割り直しが2回かかっていたり、かかっていなかったりする銘柄がある。売買代金（C×V）が当時の額になるように直す。
+    """Yahoo の出来高は、分割・併合の割り直しが二重だったり抜けていたりして、売買代金（C×V）の桁が違う時期がある。
 
-    期間の中の分割は、前後30日の売買代金のつながりで見る。期間のあとの分割は、売買単位（出来高の最大公約数）で見る。
+    (1) 期間の中の大きな分割・併合（30倍以上）の前で、月ごとの売買代金が後とくらべて100倍以上ちがう月は、10の何乗かで合わせる。
+    (2) 四半期の中央値が TOO_BIG を超える所は、BIG くらいまで10の何乗かで下げる。
     """
     V = V.copy()
     idx, end = C.index, C.index[-1]
-    by: dict = {}
-    for t, d, r in splits:
-        if t in V.columns and r > 0 and not 1 / 3 < r < 3:          # 2分割くらいは、出来高の増減と区別がつかないので触らない
-            by.setdefault(t, []).append((pd.Timestamp(d), float(r)))
-    n = {"中で2回": 0, "中で0回": 0, "あとで2回": 0, "あとで0回": 0, "決められない": 0}
-    for t, ev in by.items():
-        late = float(np.prod([r for d, r in ev if d > end]))
-        if late != 1.0:
-            c, v = C[t].iloc[-250:], V[t].iloc[-250:]
-            g, px = _gcd(v.to_numpy()), float((c * late).median())
-            fit = {}
-            for name, m in (("1回", late), ("2回", late * late), ("0回", 1.0)):        # V = 当時の株数 × m
-                lot = g / m
-                near = min(LOTS, key=lambda x: abs(np.log(max(lot, 1e-9) / x)))
-                fit[name] = (abs(lot / near - 1) < 0.02 or (lot > 1 and abs(lot - round(lot)) < 0.01 and lot < 5000)) and UNIT_YEN[0] <= px * lot <= UNIT_YEN[1]
-            if fit["1回"]:
-                pass
-            elif fit["2回"]:
-                V[t] /= late
-                n["あとで2回"] += 1
-            elif fit["0回"]:
-                V[t] *= late
-                n["あとで0回"] += 1
-            else:
-                n["決められない"] += 1
-        for d, r in sorted((e for e in ev if e[0] <= end), reverse=True):
-            tov = (C[t] * V[t]).where(V[t] > 0)
-            a, z = tov[idx < d].tail(30).median(), tov[idx >= d].head(30).median()
-            if not (np.isfinite(a) and np.isfinite(z) and a > 0 and z > 0):
-                continue
-            k = np.log(a / z) / np.log(r)
-            if k > 0.6:
-                V.loc[idx < d, t] /= r
-                n["中で2回"] += 1
-            elif k < -0.6:
-                V.loc[idx < d, t] *= r
-                n["中で0回"] += 1
+    month, quarter = idx.year * 12 + idx.month, idx.year * 4 + idx.quarter
+    n1, n2 = set(), set()
+    for t, d, r in sorted(splits, key=lambda x: x[1], reverse=True):
+        d = pd.Timestamp(d)
+        if t not in V.columns or d > end or 1 / 30 < r < 30:
+            continue
+        tov = (C[t] * V[t]).where(V[t] > 0)
+        after = tov[idx >= d].head(40).median()
+        if not (np.isfinite(after) and after > 0):
+            continue
+        for m in sorted(set(month[idx < d]), reverse=True):
+            w = (month == m) & (idx < d)
+            k = tov[w].median()
+            if np.isfinite(k) and k > 0 and abs(np.log10(after / k)) >= 1.7:
+                V.loc[w, t] *= 10.0 ** round(float(np.log10(after / k)))
+                n1.add(t)
+    q = (C * V).where(V > 0).groupby(quarter).median()
+    for qq, t in zip(*np.nonzero((q > TOO_BIG).to_numpy())):
+        w, name = quarter == q.index[qq], q.columns[t]
+        V.loc[w, name] /= 10.0 ** np.ceil(np.log10(q.iat[qq, t] / BIG))
+        n2.add(name)
     if log:
-        log(f"features: 出来高の割り直し {n}（分割のある銘柄 {len(by)}）")
+        log(f"features: 出来高の桁を直した銘柄 分割の前 {len(n1)}・大きすぎ {len(n2)}: {' '.join(sorted(n1 | n2)[:40])}")
     return V
 
 
