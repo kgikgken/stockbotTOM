@@ -141,6 +141,24 @@ def crash(b, f, out: Path, log=print) -> None:
     log("crash:\n" + (pd.DataFrame(rows).set_index("date") * 1.0).round(3).to_string())
 
 
+def regime(path: str, late: str, out: Path, log=print) -> None:
+    """日経平均の、25日線と60日の高値からの位置を日ごとに書き出す（地合いの線が長い期間でも効くかを見るため。割合だけ）。"""
+    rows = []
+    for p, a, z in ((path, "2000-01-01", "2009-06-29"), (late, "2009-06-30", "2026-01-30")):
+        with np.load(p) as d:
+            j = [str(t) for t in d["ix_tickers"]].index("^N225")
+            x = pd.DataFrame(d["IX"][:, j, :4], index=pd.DatetimeIndex(d["ix_dates"].astype("datetime64[D]")), columns=["O", "H", "L", "C"]).dropna()
+        ma = x["C"].rolling(25).mean()
+        dev = x["C"] / ma - 1
+        r = pd.DataFrame({"day": x["C"].pct_change(), "dev25": dev, "slope25": ma / ma.shift(5) - 1, "hi60": x["C"] / x["H"].rolling(60).max() - 1,
+                          "deep250": dev.shift(1).rolling(250, min_periods=200).min(), "night": x["O"].shift(-1) / x["C"] - 1})
+        rows.append(r[a:z])
+    o = pd.concat(rows).round(6)
+    o.index.name = "date"
+    o.to_csv(out / "bnf_regime.csv.gz")
+    log(f"regime: {len(o)} 日（{o.index[0].date()}〜{o.index[-1].date()}）")
+
+
 def quiz(b, f, out: Path, log=print) -> None:
     from . import quiz as Q
 
@@ -150,6 +168,9 @@ def quiz(b, f, out: Path, log=print) -> None:
 def main(argv: list[str]) -> int:
     steps, px, out = [s for s in argv[0].split() if s != "rule"], argv[1], Path(argv[2])      # rule は bnf.backtest が受け持つ
     out.mkdir(parents=True, exist_ok=True)
+    if steps == ["regime"]:
+        regime(px, str(Path(px).with_name("late.npz")), out)
+        return 0
     if steps == ["diag"]:
         diag(px)
         return 0

@@ -62,7 +62,8 @@ def fix_volume(C: pd.DataFrame, V: pd.DataFrame, splits: list, log=None) -> pd.D
     return V
 
 
-def load(path: str, log=None) -> Bars:
+def load(path: str, log=None, fix: bool = True) -> Bars:
+    """fix: 昔の出来高の桁の誤りを直す（2009年ごろまでの足のため。最近の足では、本当に売買代金の多い株まで下げてしまうので切る）。"""
     with np.load(path) as z:
         d = {k: z[k] for k in z.files}
     dates = d["dates"].astype("datetime64[D]")
@@ -77,7 +78,8 @@ def load(path: str, log=None) -> Bars:
         if str(t) in factor.columns and r > 0:
             factor.loc[idx < pd.Timestamp(s), str(t)] *= float(r)
     sp = [(str(t), pd.Timestamp(x), float(r)) for t, x, r in zip(d["sp_ticker"], d["sp_date"].astype("datetime64[D]"), d["sp_ratio"])]
-    fr["V"] = fix_volume(fr["C"], fr["V"], sp, log)
+    if fix:
+        fr["V"] = fix_volume(fr["C"], fr["V"], sp, log)
     ix = {}
     xd = pd.DatetimeIndex(d["ix_dates"].astype("datetime64[D]"))
     for j, name in enumerate(d["ix_tickers"]):
