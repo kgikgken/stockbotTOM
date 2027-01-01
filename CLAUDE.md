@@ -78,6 +78,7 @@
 | `stockbot/record.py`・`outcomes.py` | 記録・候補の一覧・答え合わせ |
 | `stockbot/backtest.py`・`backtest_fib.py`・`backtest_summary.py` | 過去の答え合わせ: Core/Watch・フィボナッチ・前の版との比べ（`.github/workflows/backtest.yml`） |
 | `stockbot/backtest_sh.py` | 新天地流の過去の答え合わせ（`.github/workflows/backtest_sh.yml`） |
+| `stockbot/backtest_big.py`・`backtest_events.py`・`backtest_check.py` | 確かめの4回目（`.github/workflows/verify_two.yml`）。始める日を20通り全部試す数え方と、TOPIX の分配金の直しもここ |
 | `shintenchi/` | 新天地流（3通目）。`docs/shintenchi.md` |
 | `data/universe_jpx.csv` | 銘柄リスト（JPX から7日ごとに自動更新） |
 | `data/reference/earnings_schedule.csv` | 決算発表予定日（毎回更新。直近1〜2か月分） |
@@ -119,6 +120,9 @@
 - 確かめの3回目（地合いスコアと200日線の向き〔2006〜2017〕・急騰の後追い・月末月初・権利取りの前）:
   `... /workflows/backtest_ideas2.yml/dispatches -f ref=main`。ルールは `docs/ideas2_plan_2026-12-17.md`。
   結果は `backtest-results` の `ideas2_*.csv`。
+- 確かめの4回目（割安で強い大型株を月1回〔2009〜2017〕・自社株買いと増配の発表のあと）:
+  `... /workflows/verify_two.yml/dispatches -f ref=main`。ルールは `docs/verify_plan_2027-01-01.md`。結果は `backtest-results` の
+  `verify_*.csv`。発表の一覧（TDnet の非公式 WEB-API）は Actions のキャッシュだけに置き、リポジトリには入れない。
 - テスト: `pip install -r requirements.txt -c constraints.txt pytest==9.2.0 && python -m pytest tests -q`
 - 文面や判定を意図して変えたら、スナップショットを作り直す（差を確かめてから）:
   `UPDATE_SNAPSHOT=1 python -m pytest tests/test_snapshot.py`
@@ -167,11 +171,17 @@
 - **組み直した枠（2026-12-23）も合格なし**（`docs/rebuild_2026-12-23.md`）。矛盾は消え、目標が損切りより遠い形になったが、TOPIX に
   勝てるとも、前の版よりはっきり良いとも言えない（1回の平均は Core +0.52%・フィボナッチ +0.49%・新天地流の買い +0.65%、同じ日数の
   TOPIX +0.27%・+0.40%・+0.82%）。Core は勝率 33% で、勝ち +6.8%・負け −2.6%。
+- **割安で強い大型株（月1回）も、自社株買い・増配の発表のあとも、合格なし**（`docs/verify_2027-01-01.md`）。前者は、まだ使って
+  いなかった 2009〜2017 年で TOPIX に年3%ほど負けた。後者は発表のあと最初の取引日に2%ほど上がって、その後は1か月横ばい。
+- **月1回の入れ替えは、始める日が何日かずれるだけで数字が大きく動く**（いちばん良い始め方と悪い始め方で、年3〜8%違う）。1通りの
+  始め方の数字を信じない。始める日を20通り全部試した
+  平均で見る（`stockbot/backtest_check.py`）。2018〜2025 年の「大型株・52週高値の近く」が良く見えていたのは、始める日の運だった。
 - **過去の答え合わせは、配当を含めていない**（`auto_adjust=False` の終値。TOPIX 側も同じ）。高配当の選び方を比べる
   ときは配当込みも見る（`stockbot/backtest_ideas.py` の `_tr` の列）。
 - **yfinance の日足の癖**: 2017-07〜2018-12 に東証の休業日の行（値が動かず出来高0）が20日ほど入っている。1306.T は
   2009-01 からしか無く、2014 年末の分割（1口→10口）が反映されていない。`stockbot/backtest_ideas2.py` の
-  `drop_holidays`・`topix_series` で直している（それより前の確かめは直していない）。
+  `drop_holidays`・`topix_series` で直している（それより前の確かめは直していない）。1306.T の分配金は 2015-07-10 が10倍で、
+  2009〜2012 年の分が無い（`backtest_big.index_series` で直す）。個別の銘柄の配当にも、単位の間違いがまれにある（`load_prices`）。
 - 株価は yfinance だけ（ユーザーの方針。J-Quants は使わない）。
 - 信用残のデータは無い（`passes_credit_risk` は何もしない）。
 - 決算日は JPX の決算発表予定日。載っていない会社は除外されない。発表日の前後3日（暦日）を外す。
