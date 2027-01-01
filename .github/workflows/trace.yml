@@ -22,7 +22,7 @@ permissions:
 
 env:
   PYTHONUNBUFFERED: "1"
-  STAGE: ${{ inputs.stage || 'prices' }}
+  STAGE: ${{ inputs.stage || 'pilot' }}
   PX_KEY: trace-prices-v1
   LIST_KEY: trace-list-v1
   LONG_KEY: backtest-long-v1-2026-12-17

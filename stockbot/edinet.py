@@ -211,7 +211,7 @@ def fields(rows: list[Row]) -> dict:
     if d["gp0"] is None and d["s0"] is not None:
         c = same(COST, "Duration")
         if c[0] is not None:
-            d["gp0"], d["gp1"] = d["s0"] - c[0], d["s1"] - c[1]
+            d["gp0"], d["gp1"] = d["s0"] - abs(c[0]), d["s1"] - abs(c[1])    # IFRS では費用をマイナスで書く会社がある
     d["op0"], d["op1"] = same(OPERATING, "Duration")
     d["ca0"], d["ca1"] = same(CURRENT_ASSETS, "Instant")
     d["cl0"], d["cl1"] = same(CURRENT_LIABILITIES, "Instant")
