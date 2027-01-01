@@ -18,9 +18,9 @@ env:
   PYTHONUNBUFFERED: "1"
 
 jobs:
-  titles:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -28,7 +28,9 @@ jobs:
           python-version: "3.11"
       - run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt -c constraints.txt
+          pip install -r requirements.txt -c constraints.txt pytest==9.2.0
+          python -m pytest tests/test_verify_two.py -q
+          mkdir -p bt
       - name: Restore the list of announcements
         id: list
         uses: actions/cache@v6
@@ -37,6 +39,46 @@ jobs:
           key: verify-events-list-v1
       - name: Download the list of announcements
         if: steps.list.outputs.cache-hit != 'true'
-        run: mkdir -p bt && python -m stockbot.backtest_events list bt/events.csv.gz
-      - name: Show how the titles are sorted
-        run: python -m stockbot.backtest_events titles bt/events.csv.gz
+        run: python -m stockbot.backtest_events list bt/events.csv.gz
+      - name: Restore the daily bars (2007-2018)
+        id: old
+        uses: actions/cache@v6
+        with:
+          path: bt/old.npz
+          key: verify-prices-old-v1
+      - name: Download the daily bars (2007-2018)
+        if: steps.old.outputs.cache-hit != 'true'
+        run: python -m stockbot.backtest_big download old bt/old.npz
+      - name: Restore the daily bars (2016-2026)
+        id: new
+        uses: actions/cache@v6
+        with:
+          path: bt/new.npz
+          key: verify-prices-new-v1
+      - name: Download the daily bars (2016-2026)
+        if: steps.new.outputs.cache-hit != 'true'
+        run: python -m stockbot.backtest_big download new bt/new.npz
+      - name: Restore the long TOPIX bars
+        id: long
+        uses: actions/cache@v6
+        with:
+          path: bt/long.npz
+          key: backtest-long-v1-2026-12-17
+      - name: Download the long TOPIX bars
+        if: steps.long.outputs.cache-hit != 'true'
+        run: python -m stockbot.backtest_ideas2 long bt/long.npz
+      - name: Idea 1 (cheap and strong large stocks)
+        run: python -m stockbot.backtest_big run bt/old.npz bt/new.npz bt/long.npz bt/verify
+      - name: Idea 2 (after buyback and dividend announcements)
+        run: python -m stockbot.backtest_events run bt/new.npz bt/long.npz bt/events.csv.gz bt/verify
+      - name: Save to the backtest-results branch
+        run: |
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          git checkout -q -B backtest-results origin/backtest-results
+          cp bt/verify/* .
+          printf "2つの案の確かめ（docs/verify_plan_2027-01-01.md）: verify_*.csv（%s）\n" "${{ github.sha }}" >> README.md
+          git add verify_big_months.csv verify_big_picks.csv.gz verify_big_summary.csv verify_events.csv.gz verify_events_summary.csv verify_events_profile.csv README.md
+          git commit -q -m "backtest: verify two ideas (${{ github.sha }})"
+          git push -q origin HEAD:backtest-results
