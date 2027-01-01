@@ -1,0 +1,21 @@
+name: stockbot-trace-explore
+
+# 決算データの形を見るだけ。LINE には送らない。
+on:
+  push:
+    branches: ["trace-piotroski-2027-01-01"]
+    paths: [".github/workflows/trace_explore.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: pip install -q pandas requests && python scripts/explore_irbank.py
