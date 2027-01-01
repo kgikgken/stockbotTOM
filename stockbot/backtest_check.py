@@ -76,6 +76,12 @@ def main(argv: list[str]) -> int:
     topix = topix_series(load_long(argv[2]))
     out = Path(argv[3])
     out.mkdir(parents=True, exist_ok=True)
+    td, _, tc, tdiv = topix
+    dd, da = tdiv[TOPIX_ETF]
+    for x, y in sorted(zip(dd, da)):           # 比べる相手の分配金が、ふつうの利回り（1〜3%）で入っているか
+        i = int(np.searchsorted(td, x))
+        if 0 < i < len(td):
+            print(f"1306.T 分配金 {x} {y:8.2f}円 ÷ {tc[i - 1]:8.1f}円 = {y / tc[i - 1] * 100:.2f}%")
     xs = {}
     for name, path, span in (("2009-2017", argv[0], OLD), ("2018-2025", argv[1], NEW)):
         h, e = load_prices(path)
