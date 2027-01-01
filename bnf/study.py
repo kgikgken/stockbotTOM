@@ -62,6 +62,29 @@ def check(b, f, out: Path, log=print) -> None:
             log(f"check: {d} {t} 当時の終値 {f['px'].at[pd.Timestamp(d), t]:.0f}（本人の記録: {want}）")
 
 
+def diag(path: str, log=print) -> None:
+    """売買代金がおかしい銘柄の、分割と出来高の桁を見る。"""
+    from .features import _gcd
+
+    with np.load(path) as z:
+        d = {k: z[k] for k in z.files}
+    idx = pd.DatetimeIndex(d["dates"].astype("datetime64[D]"))
+    T = [str(t) for t in d["tickers"]]
+    C, V = (pd.DataFrame(d[k], index=idx, columns=T) for k in "CV")
+    sp: dict = {}
+    for t, x, r in zip(d["sp_ticker"], d["sp_date"].astype("datetime64[D]"), d["sp_ratio"]):
+        sp.setdefault(str(t), []).append((str(x), float(r)))
+    tov = (C * V).where(V > 0)
+    y = tov.groupby(tov.index.year).median()
+    jump = (np.log10(y).diff().abs() > 1.3).any()
+    big = (y > 1.5e11).any()
+    bad = [t for t in T if (jump[t] or big[t]) and t in sp]
+    log(f"diag: 売買代金の桁がおかしいかもしれない銘柄 {len(bad)}")
+    for t in bad[:70]:
+        yy = " ".join(f"{k}:{v:.1e}" for k, v in y[t].dropna().items())
+        log(f"diag: {t} 分割 {sp[t]} 最大公約数(最後の250日) {_gcd(V[t].iloc[-250:].to_numpy())} 終値 {C[t].iloc[-1]:.1f} 年ごとの売買代金 {yy}")
+
+
 def export(b, f, out: Path, log=print) -> None:
     """日付×銘柄×形 を 16 ビットの数で書き出す（手元で調べるため）。"""
     idx = b.C.index
@@ -93,6 +116,9 @@ def export(b, f, out: Path, log=print) -> None:
 def main(argv: list[str]) -> int:
     steps, px, out = argv[0].split(), argv[1], Path(argv[2])
     out.mkdir(parents=True, exist_ok=True)
+    if steps == ["diag"]:
+        diag(px)
+        return 0
     b = load(px, print)
     f = compute(b)
     for step in steps:
