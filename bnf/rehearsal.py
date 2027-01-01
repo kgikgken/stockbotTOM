@@ -134,7 +134,7 @@ def snap(b: Bars, f5: Five, sec: pd.Series, d) -> pd.DataFrame:
             "stop": last * fac >= (prev * fac + width(prev * fac)) * 0.9999}, index=t)
     lim = width(prev * fac) * 1.01 + 1
     odd = (np.abs(last - prev) * fac > lim) | (np.abs(o - prev) * fac > lim)              # 値幅制限を超える動き = 日足と5分足の割り直しの食い違い
-    return u[np.isfinite(u["ret1"]) & (now["vol"] > 0) & ~odd]
+    return u[np.isfinite(u["ret1"]) & (now["vol"] > 0) & ~odd & (u["px"] >= 1)]          # 株価が1円未満 = 分割の比率の誤り
 
 
 def conditions(u: pd.DataFrame) -> pd.Series:

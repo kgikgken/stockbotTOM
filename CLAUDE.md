@@ -80,7 +80,7 @@
 | `stockbot/backtest_sh.py` | 新天地流の過去の答え合わせ（`.github/workflows/backtest_sh.yml`） |
 | `stockbot/backtest_big.py`・`backtest_events.py`・`backtest_check.py` | 確かめの4回目（`.github/workflows/verify_two.yml`）。始める日を20通り全部試す数え方と、TOPIX の分配金の直しもここ |
 | `shintenchi/` | 新天地流（3通目）。`docs/shintenchi.md` |
-| `bnf/` | B・N・F の判断を写す（**本番の日報では使っていない**）。指示文 `prompt.md`、本人の記録 `records/`、場面を作る `scene.py`、テスト `quiz.py`、当時の株価との突き合わせ `study.py`・`rule.py`、ほかの年への当てはめ `backtest.py`。`docs/bnf_2027-01-01.md` |
+| `bnf/` | B・N・F の判断を写す（**本番の日報では使っていない**）。指示文 `prompt.md`、本人の記録 `records/`、場面を作る `scene.py`、テスト `quiz.py`、当時の株価との突き合わせ `study.py`・`rule.py`、ほかの年への当てはめ `backtest.py`、5分足での予行演習 `rehearsal.py`。`docs/bnf_2027-01-01.md` |
 | `data/universe_jpx.csv` | 銘柄リスト（JPX から7日ごとに自動更新） |
 | `data/reference/earnings_schedule.csv` | 決算発表予定日（毎回更新。直近1〜2か月分） |
 | `data/reference/tse_holidays.csv` | 東証の休業日（2030年まで） |
@@ -125,7 +125,8 @@
   `... /workflows/verify_two.yml/dispatches -f ref=main`。ルールは `docs/verify_plan_2027-01-01.md`。結果は `backtest-results` の
   `verify_*.csv`。発表の一覧（TDnet の非公式 WEB-API）は Actions のキャッシュだけに置き、リポジトリには入れない。
 - B・N・F の突き合わせと当てはめ: `... /workflows/bnf.yml/dispatches -f ref=main`（`bnf/STEP` の1行目の段を動かし、2行目のブランチに結果を置く。
-  段は check・export・crash・quiz・rule・diag・recent〔直近の日足と5分足をキャッシュに残すだけ。Yahoo の5分足は直近60日しか取れない〕）。決めごとは `docs/bnf_plan_2027-01-01.md`。結果は `backtest-results` の `bnf_*`。
+  段は check・export・crash・quiz・rule・diag・recent〔直近の日足と5分足をキャッシュに残すだけ。Yahoo の5分足は直近60日しか取れない〕・
+  rehearsal check／build・regime）。足のキャッシュは作ったブランチからしか見えない（昔の足は `bnf-2027-01-01`、5分足は `bnf-exam-2027-01-02`）。決めごとは `docs/bnf_plan_2027-01-01.md`。結果は `backtest-results` の `bnf_*`。
 - テスト: `pip install -r requirements.txt -c constraints.txt pytest==9.2.0 && python -m pytest tests -q`
 - 文面や判定を意図して変えたら、スナップショットを作り直す（差を確かめてから）:
   `UPDATE_SNAPSHOT=1 python -m pytest tests/test_snapshot.py`
@@ -180,6 +181,10 @@
   `docs/bnf_2027-01-01.md`）。6つの条件で本人の銘柄の8割を言い当てられるが、**骨組みだけの機械は 2009-07〜2025-12 で不合格**（往復0.1%の費用で
   年 −1.1%、TOPIX +10.5%。条件に合う株の一晩の平均は、市場の株ぜんぶと同じ）。
   指示文 `bnf/prompt.md` は、別の AI に過去の14問を解かせて合格（銘柄 25/35・判断 9/11。外した2問は、本人が大きく賭けた場面）。勝てるかは別。
+  **AI に、知らない期間（2026-11-04〜12-29 の39晩）の引け前の場面で選ばせた予行演習は不合格**（市場の平均に1晩 −0.07%、t −0.4。
+  `docs/bnf_rehearsal_2027-01-02.md`）。**手がかり: 骨組みの機械は、「上げ」（日経平均が25日線より上・60日の高値から3%以内・線が上向き）の晩だけ、
+  25年の3つの時期すべてで市場の平均を上回る**（1晩 +0.04%、t 3.9。費用ゼロなら年 +12.6%、往復0.1%なら年 +3.9%、TOPIX +10.5%）。あとから見つけたものなので、
+  使っていない期間で確かめるまでは本番に入れない。
 - **Yahoo の出来高は、分割・併合の割り直しの桁が違う銘柄がある**（りそな・みずほ・JT・NTT など。2009年1月の株券電子化の前に多い）。売買代金を使う
   古い期間の計算では `bnf/features.py` の `fix_volume` を通す。Yahoo は続けて取ると断ることがある（`bnf/prices.py` は休みながら取り直す）。
 - **月1回の入れ替えは、始める日が何日かずれるだけで数字が大きく動く**（いちばん良い始め方と悪い始め方で、年3〜8%違う）。1通りの
