@@ -262,7 +262,9 @@ def build(p: dict, topix: tuple, ev: pd.DataFrame, log=print) -> pd.DataFrame:
             lost["買えない"] += 1
             continue
         rr = (p["CF"][r, j] / p["CF"][q, j] - 1) * 100
-        early = trade(p, topix, j, r, r + HOLD - 1)
+        # 参考の「すぐ買う」: 発表のあと最初の寄り。場中の発表なら、その日の寄りは発表より前なので次の営業日になる
+        e0 = r if np.datetime64(x.ts.date(), "D") < dates[r] or x.ts.hour < 9 else b
+        early = trade(p, topix, j, e0, e0 + HOLD - 1)
         longer = trade(p, topix, j, b, b + 59) if b + 59 < len(dates) and dates[b + 59] <= hi else None
         rows.append({
             "kind": x.kind, "ticker": x.ticker, "day": str(x.day.date()), "hour": x.ts.hour, "tost": bool(x.tost),

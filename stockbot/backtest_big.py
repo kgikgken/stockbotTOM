@@ -30,6 +30,7 @@ SPLIT = "2014"                           # 2009〜2013 を前半、2014〜2017 �
 BASKETS = ("B_div", "B_high52", "B_mom", "B_all", "L_all")
 MIX = ("B_div", "B_high52")
 PER_YEAR = 245 / HOLD
+MAX_DIV = 0.5                            # 1回の配当がこれ（株価に対する割合）を超えたらデータの誤りとみなす
 T_ALL, EDGE_MIN, YEARS_MIN = 2.0, 2.0, 5
 
 
@@ -76,10 +77,22 @@ def download(which: str, path: str, log=print) -> None:
     log(f"backtest_big: 保存 {path}（{len(dates)} 日 × {len(got)}/{len(tickers)} 銘柄、配当 {len(d_a)} 回）")
 
 
-def load_prices(path: str) -> tuple[dict, dict]:
+def load_prices(path: str, log=print) -> tuple[dict, dict]:
+    """日足と配当。1回の配当が株価の半分を超えるもの（単位の誤り）は外す。"""
     h = load(path)
     e = {"div_ok": [str(x) for x in h["div_ok"]], "div_tickers": [str(x) for x in h["div_tickers"]],
-         "div_dates": h["div_dates"].astype("datetime64[D]"), "div_amounts": h["div_amounts"]}
+         "div_dates": h["div_dates"].astype("datetime64[D]"), "div_amounts": h["div_amounts"].astype(float)}
+    col = {t: j for j, t in enumerate(h["tickers"])}
+    close = pd.DataFrame(h["C"]).ffill().to_numpy()
+    k = np.searchsorted(h["dates"], e["div_dates"], side="right") - 1
+    price = np.array([close[i, col[t]] if t in col and i >= 0 else np.nan for i, t in zip(k, e["div_tickers"])], dtype=float)
+    with np.errstate(invalid="ignore"):
+        bad = e["div_amounts"] > MAX_DIV * price
+    if bad.any():
+        names = sorted({t for t, x in zip(e["div_tickers"], bad) if x})
+        log(f"backtest_big: 株価の{MAX_DIV:.0%}を超える配当 {int(bad.sum())} 回を外した: {' '.join(names[:20])}")
+        e["div_tickers"] = [t for t, x in zip(e["div_tickers"], bad) if not x]
+        e["div_dates"], e["div_amounts"] = e["div_dates"][~bad], e["div_amounts"][~bad]
     return h, e
 
 

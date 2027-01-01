@@ -71,6 +71,8 @@ jobs:
         run: python -m stockbot.backtest_big run bt/old.npz bt/new.npz bt/long.npz bt/verify
       - name: Idea 2 (after buyback and dividend announcements)
         run: python -m stockbot.backtest_events run bt/new.npz bt/long.npz bt/events.csv.gz bt/verify
+      - name: Recount with every start day
+        run: python -m stockbot.backtest_check bt/old.npz bt/new.npz bt/long.npz bt/verify
       - name: Save to the backtest-results branch
         run: |
           git config user.name "stockbot"
@@ -79,6 +81,6 @@ jobs:
           git checkout -q -B backtest-results origin/backtest-results
           cp bt/verify/* .
           printf "2つの案の確かめ（docs/verify_plan_2027-01-01.md）: verify_*.csv（%s）\n" "${{ github.sha }}" >> README.md
-          git add verify_big_months.csv verify_big_picks.csv.gz verify_big_summary.csv verify_events.csv.gz verify_events_summary.csv verify_events_profile.csv README.md
+          git add verify_big_months.csv verify_big_picks.csv.gz verify_big_summary.csv verify_events.csv.gz verify_events_summary.csv verify_events_profile.csv verify_check_summary.csv verify_check_days.csv.gz README.md
           git commit -q -m "backtest: verify two ideas (${{ github.sha }})"
           git push -q origin HEAD:backtest-results

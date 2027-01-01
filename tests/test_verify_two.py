@@ -184,3 +184,44 @@ def test_history_before_topix_is_kept_for_the_first_picks():
     v[100] = 0                                                             # 休業日の行（出来高が無い）
     out = big.on_calendar({**h, "V": v}, DATES[400:])
     assert out["dates"][0] == DATES[0] and DATES[100] not in out["dates"] and len(out["dates"]) == len(DATES) - 1
+
+
+def test_wrong_scale_dividends_are_dropped(tmp_path):
+    """株価の半分を超える配当（単位の誤り）は外し、ふつうの配当は残す。"""
+    n = 30
+    d = DATES[:n].astype("int64")
+    f = tmp_path / "x.npz"
+    one = np.full((n, 2), 1000.0)
+    np.savez_compressed(f, dates=d, tickers=np.array(["1.T", "2.T"]), O=one, H=one, L=one, C=one, V=one, us_dates=np.array([], dtype="int64"),
+                        us_tickers=np.array([], dtype="<U1"), us_close=np.zeros((0, 0)), div_ok=np.array(["1.T", "2.T"]),
+                        div_tickers=np.array(["1.T", "2.T"]), div_dates=d[[10, 10]], div_amounts=np.array([30.0, 90000.0]))
+    _, e = big.load_prices(str(f), log=lambda m: None)
+    assert e["div_tickers"] == ["1.T"] and e["div_amounts"].tolist() == [30.0]
+
+
+def test_buying_at_once_never_uses_the_open_before_the_news():
+    """参考の「すぐ買う」: 場中の発表は次の営業日の寄り、引けの後の発表は次の営業日の寄り、寄り前の発表はその日の寄り。"""
+    h, e, topix = _world()
+    p = be.panel(h, e, DATES)
+    day = pd.Timestamp("2021-06-15")
+    i = int(np.searchsorted(DATES, np.datetime64("2021-06-15")))
+    for hh, want in ((8, i), (11, i + 1), (16, i + 1)):
+        ev = pd.DataFrame([{"kind": "buyback", "ticker": "1005.T", "day": day, "ts": day + pd.Timedelta(hours=hh), "tost": False, "n": 1}])
+        r = be.build(p, topix, ev, log=lambda m: None).iloc[0]
+        ret, tp = be.trade(p, topix, 5, want, want + be.HOLD - 1)
+        assert r["ex_early"] == pytest.approx(ret - .2 - tp)
+
+
+def test_check_gives_the_same_numbers_as_the_main_count():
+    """始める日が同じ回だけを取り出すと、本計算（backtest_ideas の関数）と同じ成績になる。"""
+    from stockbot import backtest_check as ck
+
+    h, e, topix = _world(n=130, seed=2)
+    h = {**h, "V": np.random.default_rng(4).lognormal(13.5, 1.0, h["V"].shape)}
+    uni = pd.DataFrame({"ticker": h["tickers"]})
+    span = ("2018-06-01", "2020-12-30")
+    a, _ = big.months(h, e, topix, uni, span, log=lambda m: None)
+    b = ck.every_day(h, e, topix, span).set_index("buy")
+    for col in ("B_div", "B_high52", "B_mom", "B_all", "mix", "mix5", "mix3", "topix"):
+        x = a.set_index("buy")[col]
+        np.testing.assert_allclose(x.to_numpy(), b.loc[x.index, col].to_numpy(), atol=1e-6, err_msg=col)
