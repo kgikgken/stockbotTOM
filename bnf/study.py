@@ -117,6 +117,36 @@ def export(b, f, out: Path, log=print) -> None:
     log(f"export: {len(dd)} 日・{len(d_i)} 行・{(out / 'bnf_feat.npz').stat().st_size / 1e6:.1f} MB")
 
 
+def crash(b, f, out: Path, log=print) -> None:
+    """急落のときの判断の日に、指数の乖離が直近1年でどれくらい深かったか。"""
+    n = b.index["^N225"]
+    c = n["Close"]
+    dev = c / c.rolling(25).mean() - 1
+    low = dev.shift(1).rolling(250).min()
+    le20 = (f["dev25"] <= -0.20).sum(axis=1) / f["dev25"].notna().sum(axis=1)
+    rows = []
+    for d in ("2001-09-17", "2001-12-21", "2002-02-06", "2002-10-10", "2003-03-11", "2004-05-10", "2004-05-17", "2006-01-18", "2006-06-13", "2007-02-28",
+              "2007-03-05", "2007-08-16", "2007-08-17", "2007-09-18", "2007-10-22", "2007-11-12", "2008-01-16", "2008-01-21", "2008-01-22", "2008-03-17",
+              "2008-10-06", "2008-10-07", "2008-10-08", "2008-10-09", "2008-10-10", "2008-10-16", "2008-10-22", "2008-10-23", "2008-10-24",
+              "2008-10-27", "2008-10-28", "2008-11-07", "2008-11-20"):
+        t = pd.Timestamp(d)
+        if t not in c.index:
+            continue
+        k = c.index.get_loc(t)
+        p = c.iloc[k - 1]
+        rows.append({"date": d, "day": c[t] / p - 1, "open": n["Open"][t] / p - 1, "high": n["High"][t] / p - 1, "low": n["Low"][t] / p - 1, "dev25": dev[t],
+                     "deepest_before": low[t], "new_low": bool(dev[t] < low[t]), "le20": le20.get(t, np.nan),
+                     "next": c.iloc[k + 1] / c[t] - 1, "next_high": n["High"].iloc[k + 1] / c[t] - 1, "after3": c.iloc[k + 3] / c[t] - 1})
+    pd.set_option("display.width", 220)
+    log("crash:\n" + (pd.DataFrame(rows).set_index("date") * 1.0).round(3).to_string())
+
+
+def quiz(b, f, out: Path, log=print) -> None:
+    from . import quiz as Q
+
+    Q.write(b, f, sectors(load_universe(), b.tickers), out, log)
+
+
 def main(argv: list[str]) -> int:
     steps, px, out = argv[0].split(), argv[1], Path(argv[2])
     out.mkdir(parents=True, exist_ok=True)
@@ -126,7 +156,7 @@ def main(argv: list[str]) -> int:
     b = load(px, print)
     f = compute(b)
     for step in steps:
-        {"check": check, "export": export}[step](b, f, out)
+        {"check": check, "export": export, "crash": crash, "quiz": quiz}[step](b, f, out)
     return 0
 
 

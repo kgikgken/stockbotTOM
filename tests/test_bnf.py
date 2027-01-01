@@ -159,3 +159,35 @@ def test_picks_use_only_the_close(monkeypatch):
     assert a["ticker"].tolist() == z["ticker"].tolist()
     t = a["ticker"].iloc[0]
     assert z["on"].iloc[0] == pytest.approx(b.O[t].iloc[201] / b.C[t].iloc[200] - 1)
+
+
+def test_quiz_scenes_and_score(tmp_path):
+    """問題に銘柄名・日付が出ない。答えどおりなら満点、でたらめなら満点にならない。"""
+    import json
+
+    from bnf import quiz
+
+    rng = np.random.default_rng(3)
+    idx = pd.bdate_range("2003-06-02", "2008-12-30")
+    h = records.holds()
+    mine = [f"{c}.T" for c in h.loc[h["date"].isin(pd.to_datetime(["2004-04-14", "2005-03-02"])) & h["code"].notna(), "code"].unique()][:40]
+    t = mine + [f"{9000 + i}.X" for i in range(120)]
+    c = 500 * np.exp(np.cumsum(rng.normal(0, 0.02, (len(idx), len(t))), axis=0))
+    o = c * (1 + rng.normal(0, 0.005, c.shape))
+    hi, lo = np.maximum(o, c) * 1.01, np.minimum(o, c) * 0.99
+    v = rng.integers(2_000_000, 9_000_000, c.shape).astype(float)
+    fr = [pd.DataFrame(x, index=idx, columns=t) for x in (o, hi, lo, c, v)]
+    ix = {s: pd.DataFrame({"Open": o[:, 0], "High": hi[:, 0], "Low": lo[:, 0], "Close": c[:, 0], "Volume": v[:, 0]}, index=idx)
+          for s in ("^N225", "^GSPC", "^IXIC", "^DJI")}
+    b = Bars(idx.values.astype("datetime64[D]"), t, *fr, pd.DataFrame(1.0, index=idx, columns=t), ix)
+    sec = pd.Series([["鉄鋼", "建設業", "銀行業", "機械"][i % 4] for i in range(len(t))], index=t)
+    quiz.write(b, compute(b), sec, tmp_path, lambda m: None)
+    q = (tmp_path / "bnf_test_questions.md").read_text(encoding="utf-8")
+    a = json.loads((tmp_path / "bnf_test_answers.json").read_text(encoding="utf-8"))
+    for word in ("2004", "2005", "2007", "2008", "神戸製鋼", "ソフトバンク", ".T", "リーマン"):
+        assert word not in q, word
+    assert q.count("| 01 |") == len(a["select"]) == 3 and len(a["judge"]) == 11
+    full = {x["id"]: x["answer"] for x in a["select"]} | {x["id"]: x["answer"][0] for x in a["judge"]}
+    r = quiz.score(a, full)
+    assert r["銘柄の合計"][0] == r["銘柄の合計"][1] and r["判断の合計"] == (11, 11)
+    assert quiz.score(a, {})["判断の合計"][0] == 0
