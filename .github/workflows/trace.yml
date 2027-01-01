@@ -1,0 +1,184 @@
+name: stockbot-trace
+
+# ピオトロスキのやり方を写して過去で確かめる（docs/trace_plan_2027-01-01.md）。LINE には送らない。
+# 決算の数字は EDINET（Secret の EDINET_API_KEY）。取った分はキャッシュに残し、途中で止まっても続きから取る。
+# STAGE: pilot（数十通だけ読む）→ check（全部読んで、読み取りだけ確かめる）→ run（成績を出す）
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "pilot / check / run"
+        default: "run"
+  push:
+    branches: ["trace-piotroski-2027-01-01"]
+    paths: [".github/workflows/trace.yml"]
+
+concurrency:
+  group: stockbot-trace
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUNBUFFERED: "1"
+  STAGE: ${{ inputs.stage || 'prices' }}
+  PX_KEY: trace-prices-v1
+  LIST_KEY: trace-list-v1
+  LONG_KEY: backtest-long-v1-2026-12-17
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      go: ${{ steps.go.outputs.go }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt pytest==9.2.0
+          python -m pytest tests/test_trace.py -q
+          mkdir -p bt
+      - name: Read a few reports
+        if: env.STAGE == 'pilot'
+        env:
+          EDINET_API_KEY: ${{ secrets.EDINET_API_KEY }}
+        run: python -m stockbot.backtest_trace pilot
+      - name: Restore the prices
+        id: px
+        uses: actions/cache@v6
+        with:
+          path: bt/px.npz
+          key: ${{ env.PX_KEY }}
+      - name: Download the prices
+        if: steps.px.outputs.cache-hit != 'true'
+        run: python -m stockbot.backtest_trace prices bt/px.npz
+      - name: Restore the TOPIX bars
+        uses: actions/cache/restore@v6
+        with:
+          path: bt/long.npz
+          key: ${{ env.LONG_KEY }}
+          fail-on-cache-miss: true
+      - name: Restore the list of reports
+        id: list
+        if: env.STAGE == 'check' || env.STAGE == 'run'
+        uses: actions/cache@v6
+        with:
+          path: bt/list.csv.gz
+          key: ${{ env.LIST_KEY }}
+      - name: Download the list of reports
+        if: (env.STAGE == 'check' || env.STAGE == 'run') && steps.list.outputs.cache-hit != 'true'
+        env:
+          EDINET_API_KEY: ${{ secrets.EDINET_API_KEY }}
+        run: python -m stockbot.backtest_trace list bt/list.csv.gz
+      - name: Choose the reports
+        id: go
+        if: env.STAGE == 'check' || env.STAGE == 'run'
+        run: |
+          python -m stockbot.backtest_trace targets bt/px.npz bt/long.npz bt/list.csv.gz bt/targets.csv.gz
+          echo "go=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.go.outputs.go == 'yes'
+        with:
+          name: targets
+          path: bt/targets.csv.gz
+
+  fetch:
+    needs: prepare
+    if: needs.prepare.outputs.go == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+          mkdir -p docs_part
+      - uses: actions/download-artifact@v8
+        with:
+          name: targets
+          path: bt
+      - name: Restore what was already read
+        uses: actions/cache/restore@v6
+        with:
+          path: docs_part
+          key: trace-docs-v1-${{ matrix.shard }}-${{ github.run_id }}
+          restore-keys: trace-docs-v1-${{ matrix.shard }}-
+      - name: Read the reports
+        env:
+          EDINET_API_KEY: ${{ secrets.EDINET_API_KEY }}
+        run: python -m stockbot.backtest_trace docs bt/targets.csv.gz docs_part/docs-${{ matrix.shard }}.csv.gz ${{ matrix.shard }} 10
+      - name: Keep what was read
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: docs_part
+          key: trace-docs-v1-${{ matrix.shard }}-${{ github.run_id }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs-${{ matrix.shard }}
+          path: docs_part
+          retention-days: 3
+
+  evaluate:
+    needs: [prepare, fetch]
+    if: needs.prepare.outputs.go == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+          mkdir -p bt
+      - uses: actions/download-artifact@v8
+        with:
+          name: targets
+          path: bt
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: docs-*
+          path: docs_all
+          merge-multiple: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: bt/px.npz
+          key: ${{ env.PX_KEY }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: bt/long.npz
+          key: ${{ env.LONG_KEY }}
+          fail-on-cache-miss: true
+      - name: Check what was read (no returns)
+        run: python -m stockbot.backtest_trace check bt/px.npz bt/long.npz bt/targets.csv.gz docs_all
+      - name: Compare with TOPIX
+        if: env.STAGE == 'run'
+        run: python -m stockbot.backtest_trace run bt/px.npz bt/long.npz bt/targets.csv.gz docs_all out
+      - name: Save to the backtest-results branch
+        if: env.STAGE == 'run'
+        run: |
+          git config user.name "stockbot"
+          git config user.email "stockbot@users.noreply.github.com"
+          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
+          git checkout -q -B backtest-results origin/backtest-results
+          cp out/* .
+          printf "ピオトロスキを写す確かめ（docs/trace_plan_2027-01-01.md。決算の数字の出典: 金融庁 EDINET の有価証券報告書を加工）: trace_*.csv（%s）\n" "${{ github.sha }}" >> README.md
+          git add trace_months.csv trace_summary.csv trace_scores.csv.gz trace_luck20.csv README.md
+          git commit -q -m "backtest: trace Piotroski (${{ github.sha }})"
+          git push -q origin HEAD:backtest-results
