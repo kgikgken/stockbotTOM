@@ -50,16 +50,22 @@ jobs:
           python -m bnf.prices bt/bnf.npz bt/old.npz
       - name: Study
         run: python -m bnf.study "$(head -1 bnf/STEP)" bt/bnf.npz out
-      - name: Save to the backtest-results branch
+      - name: Save (to the branch on the second line of STEP)
         run: |
           if [ -z "$(ls out)" ]; then echo "保存するものは無い"; exit 0; fi
+          BRANCH="$(sed -n 2p bnf/STEP)"
+          test -n "$BRANCH"
           git config user.name "stockbot"
           git config user.email "stockbot@users.noreply.github.com"
-          git fetch -q origin +refs/heads/backtest-results:refs/remotes/origin/backtest-results
           cp -r out /tmp/out
-          git checkout -q -B backtest-results origin/backtest-results
+          if git fetch -q origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"; then
+            git checkout -q -B "$BRANCH" "origin/$BRANCH"
+          else
+            git checkout -q --orphan "$BRANCH"
+            git rm -rfq .
+          fi
           cp /tmp/out/* .
-          git add $(ls /tmp/out)
+          (cd /tmp/out && ls) | xargs git add
           git diff --cached --quiet && exit 0
           git commit -q -m "bnf: study (${{ github.sha }})"
-          git push -q origin HEAD:backtest-results
+          git push -q origin "HEAD:$BRANCH"

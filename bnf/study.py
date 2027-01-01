@@ -46,6 +46,10 @@ def check(b, f, out: Path, log=print) -> None:
         for x in ok:
             log("check:   " + x)
         log("check:   足なし " + " ".join(miss))
+    for d in ("2004-04-14", "2005-03-02", "2006-07-27", "2008-10-10"):
+        x = f["tov"].loc[pd.Timestamp(d)].sort_values(ascending=False)
+        log(f"check: {d} 売買代金の上位 " + " ".join(f"{t[:-2]}:{v / 1e8:.0f}億" for t, v in x.head(25).items()))
+        log(f"check: {d} 市場の合計 {x.sum() / 1e12:.2f} 兆円")
     n = b.index["^N225"]
     for d in ("2004-04-13", "2007-02-28", "2007-08-17", "2007-09-19", "2008-01-22", "2008-10-10", "2008-10-14", "2008-10-27", "2008-10-28"):
         if pd.Timestamp(d) in n.index:
@@ -87,11 +91,12 @@ def export(b, f, out: Path, log=print) -> None:
 
 
 def main(argv: list[str]) -> int:
-    step, px, out = argv[0], argv[1], Path(argv[2])
+    steps, px, out = argv[0].split(), argv[1], Path(argv[2])
     out.mkdir(parents=True, exist_ok=True)
-    b = load(px)
+    b = load(px, print)
     f = compute(b)
-    {"check": check, "export": export}[step](b, f, out)
+    for step in steps:
+        {"check": check, "export": export}[step](b, f, out)
     return 0
 
 

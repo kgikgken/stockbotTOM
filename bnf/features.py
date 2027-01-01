@@ -25,7 +25,65 @@ class Bars:
     index: dict = field(default_factory=dict)      # {"^N225": DataFrame(Open..Volume)}
 
 
-def load(path: str) -> Bars:
+LOTS = (1, 10, 50, 100, 500, 1000, 2000, 3000)          # 当時の売買単位
+UNIT_YEN = (3e3, 1e7)                                    # 1単位を買うのに要る金額として、ありえる範囲
+
+
+def _gcd(v: np.ndarray) -> int:
+    v = v[np.isfinite(v) & (v > 0)]
+    return int(np.gcd.reduce(np.round(v).astype(np.int64))) if len(v) else 0
+
+
+def fix_volume(C: pd.DataFrame, V: pd.DataFrame, splits: list, log=None) -> pd.DataFrame:
+    """Yahoo の出来高は、分割の割り直しが2回かかっていたり、かかっていなかったりする銘柄がある。売買代金（C×V）が当時の額になるように直す。
+
+    期間の中の分割は、前後30日の売買代金のつながりで見る。期間のあとの分割は、売買単位（出来高の最大公約数）で見る。
+    """
+    V = V.copy()
+    idx, end = C.index, C.index[-1]
+    by: dict = {}
+    for t, d, r in splits:
+        if t in V.columns and r > 0 and not 1 / 3 < r < 3:          # 2分割くらいは、出来高の増減と区別がつかないので触らない
+            by.setdefault(t, []).append((pd.Timestamp(d), float(r)))
+    n = {"中で2回": 0, "中で0回": 0, "あとで2回": 0, "あとで0回": 0, "決められない": 0}
+    for t, ev in by.items():
+        late = float(np.prod([r for d, r in ev if d > end]))
+        if late != 1.0:
+            c, v = C[t].iloc[-250:], V[t].iloc[-250:]
+            g, px = _gcd(v.to_numpy()), float((c * late).median())
+            fit = {}
+            for name, m in (("1回", late), ("2回", late * late), ("0回", 1.0)):        # V = 当時の株数 × m
+                lot = g / m
+                near = min(LOTS, key=lambda x: abs(np.log(max(lot, 1e-9) / x)))
+                fit[name] = (abs(lot / near - 1) < 0.02 or (lot > 1 and abs(lot - round(lot)) < 0.01 and lot < 5000)) and UNIT_YEN[0] <= px * lot <= UNIT_YEN[1]
+            if fit["1回"]:
+                pass
+            elif fit["2回"]:
+                V[t] /= late
+                n["あとで2回"] += 1
+            elif fit["0回"]:
+                V[t] *= late
+                n["あとで0回"] += 1
+            else:
+                n["決められない"] += 1
+        for d, r in sorted((e for e in ev if e[0] <= end), reverse=True):
+            tov = (C[t] * V[t]).where(V[t] > 0)
+            a, z = tov[idx < d].tail(30).median(), tov[idx >= d].head(30).median()
+            if not (np.isfinite(a) and np.isfinite(z) and a > 0 and z > 0):
+                continue
+            k = np.log(a / z) / np.log(r)
+            if k > 0.6:
+                V.loc[idx < d, t] /= r
+                n["中で2回"] += 1
+            elif k < -0.6:
+                V.loc[idx < d, t] *= r
+                n["中で0回"] += 1
+    if log:
+        log(f"features: 出来高の割り直し {n}（分割のある銘柄 {len(by)}）")
+    return V
+
+
+def load(path: str, log=None) -> Bars:
     with np.load(path) as z:
         d = {k: z[k] for k in z.files}
     dates = d["dates"].astype("datetime64[D]")
@@ -39,6 +97,8 @@ def load(path: str) -> Bars:
     for t, s, r in zip(d["sp_ticker"], d["sp_date"].astype("datetime64[D]"), d["sp_ratio"]):
         if str(t) in factor.columns and r > 0:
             factor.loc[idx < pd.Timestamp(s), str(t)] *= float(r)
+    sp = [(str(t), pd.Timestamp(x), float(r)) for t, x, r in zip(d["sp_ticker"], d["sp_date"].astype("datetime64[D]"), d["sp_ratio"])]
+    fr["V"] = fix_volume(fr["C"], fr["V"], sp, log)
     ix = {}
     xd = pd.DatetimeIndex(d["ix_dates"].astype("datetime64[D]"))
     for j, name in enumerate(d["ix_tickers"]):
